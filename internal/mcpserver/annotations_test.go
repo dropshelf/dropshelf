@@ -24,27 +24,24 @@ var wantAnnotations = map[string]hints{
 	"list_drops":         {readOnly: true, destructive: false, idempotent: true, openWorld: false},
 	"get_drop":           {readOnly: true, destructive: false, idempotent: true, openWorld: false},
 	"list_versions":      {readOnly: true, destructive: false, idempotent: true, openWorld: false},
-	"list_people":        {readOnly: true, destructive: false, idempotent: true, openWorld: false},
 	"get_platform_guide": {readOnly: true, destructive: false, idempotent: true, openWorld: false},
 	"create_upload":      {readOnly: false, destructive: false, idempotent: false, openWorld: false},
 	"get_browser_link":   {readOnly: false, destructive: false, idempotent: false, openWorld: false},
 	"publish_version":    {readOnly: false, destructive: false, idempotent: false, openWorld: false},
 	"rename_drop":        {readOnly: false, destructive: false, idempotent: false, openWorld: false},
-	"set_retention":      {readOnly: false, destructive: false, idempotent: true, openWorld: false},
-	"set_visibility":     {readOnly: false, destructive: false, idempotent: true, openWorld: false},
-	"describe_drop":      {readOnly: false, destructive: false, idempotent: true, openWorld: false},
-	"add_person":         {readOnly: false, destructive: false, idempotent: true, openWorld: false},
-	"remove_person":      {readOnly: false, destructive: true, idempotent: true, openWorld: false},
-	"delete_drop":        {readOnly: false, destructive: true, idempotent: true, openWorld: false},
-	"list_collections":   {readOnly: true, destructive: false, idempotent: true, openWorld: false},
-	"list_documents":     {readOnly: true, destructive: false, idempotent: true, openWorld: false},
-	"import_collection":  {readOnly: false, destructive: true, idempotent: true, openWorld: false},
-	"delete_documents":   {readOnly: false, destructive: true, idempotent: true, openWorld: false},
-	"wipe_collection":    {readOnly: false, destructive: true, idempotent: true, openWorld: false},
-	"share_collection":   {readOnly: false, destructive: false, idempotent: true, openWorld: false},
-	"list_comments":      {readOnly: true, destructive: false, idempotent: true, openWorld: false},
-	"add_comment":        {readOnly: false, destructive: false, idempotent: false, openWorld: false},
-	"reply_to_comment":   {readOnly: false, destructive: false, idempotent: false, openWorld: false},
+	"update_drop":        {readOnly: false, destructive: false, idempotent: true, openWorld: false},
+	// It can take an address off a drop and narrow who opens it, so a client should confirm it.
+	"share_drop":        {readOnly: false, destructive: true, idempotent: true, openWorld: false},
+	"delete_drop":       {readOnly: false, destructive: true, idempotent: true, openWorld: false},
+	"list_collections":  {readOnly: true, destructive: false, idempotent: true, openWorld: false},
+	"list_documents":    {readOnly: true, destructive: false, idempotent: true, openWorld: false},
+	"import_collection": {readOnly: false, destructive: true, idempotent: true, openWorld: false},
+	"delete_documents":  {readOnly: false, destructive: true, idempotent: true, openWorld: false},
+	"wipe_collection":   {readOnly: false, destructive: true, idempotent: true, openWorld: false},
+	"share_collection":  {readOnly: false, destructive: false, idempotent: true, openWorld: false},
+	"list_comments":     {readOnly: true, destructive: false, idempotent: true, openWorld: false},
+	"add_comment":       {readOnly: false, destructive: false, idempotent: false, openWorld: false},
+	"reply_to_comment":  {readOnly: false, destructive: false, idempotent: false, openWorld: false},
 	// Idempotent in each direction: resolving a resolved comment, or reopening an open one, changes nothing.
 	"resolve_comment":  {readOnly: false, destructive: false, idempotent: true, openWorld: false},
 	"write_drop_files": {readOnly: false, destructive: false, idempotent: false, openWorld: false},
@@ -53,11 +50,11 @@ var wantAnnotations = map[string]hints{
 	"get_type_guide":   {readOnly: true, destructive: false, idempotent: true, openWorld: false},
 	// It sends whatever request it is given, a DELETE included, so a client should confirm it as one.
 	"fetch_from_drop": {readOnly: false, destructive: true, idempotent: false, openWorld: false},
-	// The connector tools read through the API; run_query runs a SELECT, uncached, which changes
-	// nothing however often it is repeated.
+	// The connector tools read through the API. run_query runs a SELECT or one tool of an MCP source,
+	// and a source that allows all tools may run one that writes, so it is hinted as that.
 	"list_sources":    {readOnly: true, destructive: false, idempotent: true, openWorld: false},
 	"describe_source": {readOnly: true, destructive: false, idempotent: true, openWorld: false},
-	"run_query":       {readOnly: true, destructive: false, idempotent: true, openWorld: false},
+	"run_query":       {readOnly: false, destructive: true, idempotent: false, openWorld: false},
 }
 
 // requireHints fails unless a served tool's annotations are want, with destructiveHint and
@@ -103,7 +100,7 @@ func TestEveryToolCarriesTheFourAnnotationsFromTheTable(t *testing.T) {
 	for name := range wantAnnotations {
 		require.True(t, seen[name], "tool %s is in the table but not served", name)
 	}
-	require.Len(t, res.Tools, 33)
+	require.Len(t, res.Tools, 29)
 }
 
 // Every tool that answers a drop declares the API's Drop schema with references inlined.
@@ -115,7 +112,7 @@ func TestDropToolsDeclareTheDropSchema(t *testing.T) {
 	checked := map[string]bool{}
 	for _, tool := range res.Tools {
 		switch tool.Name {
-		case "get_drop", "rename_drop", "set_retention", "set_visibility", "describe_drop", "publish_version":
+		case "get_drop", "rename_drop", "update_drop", "publish_version":
 			require.NotNil(t, tool.OutputSchema, tool.Name)
 			requireDropSchema(t, tool.Name, tool.OutputSchema.(map[string]any))
 		default:
@@ -126,7 +123,7 @@ func TestDropToolsDeclareTheDropSchema(t *testing.T) {
 		require.NotContains(t, string(b), "$ref", "%s: references must be inlined", tool.Name)
 		checked[tool.Name] = true
 	}
-	require.Len(t, checked, 6, "every tool that answers a drop is served: %v", checked)
+	require.Len(t, checked, 4, "every tool that answers a drop is served: %v", checked)
 }
 
 func requireDropSchema(t *testing.T, name string, schema map[string]any) {
@@ -148,5 +145,5 @@ func TestDataToolsFollowTheSwitch(t *testing.T) {
 	}
 	res, err := newHarness(t).session(t, "alice").ListTools(context.Background(), nil)
 	require.NoError(t, err)
-	require.Len(t, res.Tools, 22)
+	require.Len(t, res.Tools, 18)
 }

@@ -20,7 +20,7 @@ func TestInstructionsNameThePlatformAndFitTheHosts(t *testing.T) {
 		require.Less(t, len(s), maxInstructions)
 		require.Contains(t, s, "<name>.drop.example.com")
 		require.Contains(t, s, "get_platform_guide")
-		require.Contains(t, s, "add_person", "agents learn that a drop is shared with viewers and editors")
+		require.Contains(t, s, "share_drop", "agents learn that a drop is shared with viewers and editors")
 		require.Contains(t, s, "dropshelf://docs/agents")
 		require.Contains(t, s, "open change requests", "agents learn to read and answer change requests before changing a drop")
 		require.Contains(t, s, "reply to and resolve", "the habit has both halves: say what changed, then resolve")

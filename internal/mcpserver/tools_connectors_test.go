@@ -196,5 +196,5 @@ func TestWritingCallsNeedsNoConfirmation(t *testing.T) {
 func TestInstructionsNameTheCallFlow(t *testing.T) {
 	instr := Instructions(api.InstanceRepr{Platform: api.PlatformRepr{Connectors: api.PlatformConnectorsRepr{Enabled: true}}})
 	require.Contains(t, instr, "tool")
-	require.Contains(t, instr, "calls run as the viewer")
+	require.Contains(t, instr, "SQL runs as its publisher, MCP tools as each visitor", "the two kinds of source run under different access")
 }

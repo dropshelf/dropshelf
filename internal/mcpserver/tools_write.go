@@ -61,52 +61,20 @@ func (s *server) renameDropTool(srv *mcp.Server) {
 	})
 }
 
-type retentionIn struct {
-	Slug      string `json:"slug" jsonschema:"the drop's name, the first label of its address"`
-	Retention string `json:"retention" jsonschema:"1d to 365d, or forever"`
-}
-
-func (s *server) setRetentionTool(srv *mcp.Server) {
-	t := &mcp.Tool{Name: "set_retention", Description: "Change how long a drop lives. The clock restarts from now. The owner, an editor or an admin may do this; an editor may not make it end sooner.", Annotations: idempotent, OutputSchema: s.drop}
-	mcp.AddTool(srv, t, func(ctx context.Context, req *mcp.CallToolRequest, in retentionIn) (*mcp.CallToolResult, any, error) {
-		tok, err := token(req)
-		if err != nil {
-			return nil, nil, err
-		}
-		return s.patchDrop(ctx, outer(req.Extra), tok, in.Slug, map[string]string{"retention": in.Retention}, "")
-	})
-}
-
-type visibilityIn struct {
-	Slug       string `json:"slug" jsonschema:"the drop's name, the first label of its address"`
-	Visibility string `json:"visibility" jsonschema:"public, restricted, or private (the owner and admins alone)"`
-}
-
-func (s *server) setVisibilityTool(srv *mcp.Server) {
-	t := &mcp.Tool{Name: "set_visibility", Description: "Who may open the drop: every member (public), the owner, admins and the people added to it (restricted), or the owner and admins alone (private). Only the owner or an admin may do this.",
-		Annotations: idempotent, OutputSchema: s.drop}
-	mcp.AddTool(srv, t, func(ctx context.Context, req *mcp.CallToolRequest, in visibilityIn) (*mcp.CallToolResult, any, error) {
-		tok, err := token(req)
-		if err != nil {
-			return nil, nil, err
-		}
-		return s.patchDrop(ctx, outer(req.Extra), tok, in.Slug, map[string]string{"visibility": in.Visibility}, "")
-	})
-}
-
-type describeIn struct {
+type updateIn struct {
 	Slug        string  `json:"slug" jsonschema:"the drop's name, the first label of its address"`
 	Name        *string `json:"name,omitempty" jsonschema:"at most 120 characters; an empty string clears it; omit to leave it"`
 	Description *string `json:"description,omitempty" jsonschema:"at most 1000 characters, newlines allowed; an empty string clears it; omit to leave it"`
+	Retention   string  `json:"retention,omitempty" jsonschema:"how long the drop lives from now: 1d to 365d, or forever; omit to leave it"`
 }
 
-// describeInput is describe_drop's input schema: the one the SDK infers from describeIn, with the
-// two optional fields plain strings. The SDK infers a pointer as a string or null, a type union a
+// updateInput is update_drop's input schema: the one the SDK infers from updateIn, with the two
+// optional text fields plain strings. The SDK infers a pointer as a string or null, a type union a
 // client that takes one type per schema cannot read; leaving a field out is how an agent keeps it.
-func describeInput() *jsonschema.Schema {
-	sc, err := jsonschema.For[describeIn](nil)
+func updateInput() *jsonschema.Schema {
+	sc, err := jsonschema.For[updateIn](nil)
 	if err != nil {
-		panic("mcpserver: describe_drop's input schema: " + err.Error())
+		panic("mcpserver: update_drop's input schema: " + err.Error())
 	}
 	for _, k := range []string{"name", "description"} {
 		sc.Properties[k].Type, sc.Properties[k].Types = "string", nil
@@ -114,10 +82,10 @@ func describeInput() *jsonschema.Schema {
 	return sc
 }
 
-func (s *server) describeDropTool(srv *mcp.Server) {
-	t := &mcp.Tool{Name: "describe_drop", Description: "Set a drop's name and description, the words the dashboard shows for it (the address is rename_drop's). Each is taken from the page's title and meta description until set. The owner, an editor or an admin may do this.",
-		Annotations: idempotent, InputSchema: describeInput(), OutputSchema: s.drop}
-	mcp.AddTool(srv, t, func(ctx context.Context, req *mcp.CallToolRequest, in describeIn) (*mcp.CallToolResult, any, error) {
+func (s *server) updateDropTool(srv *mcp.Server) {
+	t := &mcp.Tool{Name: "update_drop", Description: "Change a drop's name, description or retention; give the ones to change. The name and description are the words the dashboard shows for it (the address is rename_drop's), and each is taken from the page's title and meta description until set. Retention is how long the drop lives, and the clock restarts from now. The owner, an editor or an admin may do this; an editor may not make the drop end sooner. Who can open the drop is share_drop's.",
+		Annotations: idempotent, InputSchema: updateInput(), OutputSchema: s.drop}
+	mcp.AddTool(srv, t, func(ctx context.Context, req *mcp.CallToolRequest, in updateIn) (*mcp.CallToolResult, any, error) {
 		tok, err := token(req)
 		if err != nil {
 			return nil, nil, err
@@ -129,85 +97,120 @@ func (s *server) describeDropTool(srv *mcp.Server) {
 		if in.Description != nil {
 			body["description"] = *in.Description
 		}
+		if in.Retention != "" {
+			body["retention"] = in.Retention
+		}
 		if len(body) == 0 {
-			return toolError("nothing to change: give a name, a description, or both", map[string]any{"status": http.StatusBadRequest, "title": "nothing to change"}), nil, nil
+			return toolError("nothing to change: give a name, a description or a retention", map[string]any{"status": http.StatusBadRequest, "title": "nothing to change"}), nil, nil
 		}
 		return s.patchDrop(ctx, outer(req.Extra), tok, in.Slug, body, "")
 	})
 }
 
-type personIn struct {
-	Slug  string `json:"slug" jsonschema:"the drop's name, the first label of its address"`
-	Email string `json:"email" jsonschema:"a bare address; the person need not have signed in yet"`
-	Role  string `json:"role,omitempty" jsonschema:"viewer or editor; omit to add a viewer, or to keep the role of someone already added"`
+type shareIn struct {
+	Slug       string   `json:"slug" jsonschema:"the drop's name, the first label of its address"`
+	Visibility string   `json:"visibility,omitempty" jsonschema:"public, restricted, or private (the owner and admins alone); omit to leave it"`
+	Add        []string `json:"add,omitempty" jsonschema:"addresses to share the drop with; a person need not have signed in yet"`
+	Role       string   `json:"role,omitempty" jsonschema:"viewer or editor, for the addresses in add; omit to add a viewer, or to keep the role of someone already added"`
+	Remove     []string `json:"remove,omitempty" jsonschema:"addresses to take off the drop, as the answer's items show them"`
 }
 
-// removePersonIn is personIn without the role, which taking someone off a drop does not have.
-type removePersonIn struct {
-	Slug  string `json:"slug" jsonschema:"the drop's name, the first label of its address"`
-	Email string `json:"email" jsonschema:"the address to take off the drop, as list_people shows it"`
-}
-
-// peopleAfter answers the people list after a change, so both people tools return the same shape.
-// The list's path names the drop and nothing narrower, so its 404 is no such drop.
-func (s *server) peopleAfter(ctx context.Context, hdr http.Header, tok, slugName string) (*mcp.CallToolResult, any, error) {
+// sharing answers who can open a drop after a call: its visibility beside the people list. The
+// list's path names the drop and nothing narrower, so its 404 is no such drop.
+func (s *server) sharing(ctx context.Context, hdr http.Header, tok, slugName, visibility string) (*mcp.CallToolResult, any, error) {
 	page, fail, err := s.readJSON(ctx, hdr, tok, dropPath(slugName)+"/people", slugName)
 	if err != nil || fail != nil {
 		return fail, nil, err
 	}
+	if visibility == "" {
+		drop, fail, err := s.readJSON(ctx, hdr, tok, dropPath(slugName), slugName)
+		if err != nil || fail != nil {
+			return fail, nil, err
+		}
+		visibility, _ = drop["visibility"].(string)
+	}
+	page["visibility"] = visibility
 	items, _ := page["items"].([]any)
-	return ok(fmt.Sprintf("%d people on %s", len(items), slugName), page), page, nil
+	return ok(fmt.Sprintf("%s is %s, shared with %d people", slugName, visibility, len(items)), page), page, nil
 }
 
-func (s *server) addPersonTool(srv *mcp.Server) {
-	t := &mcp.Tool{Name: "add_person", Description: "Share a drop with one address as a viewer (may open a restricted drop) or an editor (may also deploy, publish, rename and manage its data). Adding someone already added changes their role. Answers the full list. Only the owner or an admin may do this.",
-		Annotations: idempotent}
-	mcp.AddTool(srv, t, func(ctx context.Context, req *mcp.CallToolRequest, in personIn) (*mcp.CallToolResult, any, error) {
+// shareInput is share_drop's input schema: the one the SDK infers from shareIn, with the two lists
+// plain arrays. The SDK infers a slice as an array or null, a type union a client that takes one
+// type per schema cannot read.
+func shareInput() *jsonschema.Schema {
+	sc, err := jsonschema.For[shareIn](nil)
+	if err != nil {
+		panic("mcpserver: share_drop's input schema: " + err.Error())
+	}
+	for _, k := range []string{"add", "remove"} {
+		sc.Properties[k].Type, sc.Properties[k].Types = "array", nil
+	}
+	return sc
+}
+
+func (s *server) shareDropTool(srv *mcp.Server) {
+	t := &mcp.Tool{Name: "share_drop", Description: "Who can open a drop, read or changed in one call. visibility is every member (public), the owner, admins and the people added to it (restricted), or the owner and admins alone (private). add shares it with addresses as a viewer (may open a restricted drop) or an editor (may also deploy, publish, rename and manage its data); adding someone already added changes their role when role is given. remove takes addresses off. Changes are made in that order, visibility, remove, add, and a refusal stops there with the earlier ones kept. The answer is the drop's visibility and everyone it is shared with, each a viewer or an editor; with only the slug, nothing changes. Only the owner or an admin may do this.",
+		Annotations: destructive, InputSchema: shareInput()}
+	mcp.AddTool(srv, t, func(ctx context.Context, req *mcp.CallToolRequest, in shareIn) (*mcp.CallToolResult, any, error) {
 		tok, err := token(req)
 		if err != nil {
 			return nil, nil, err
 		}
 		hdr := outer(req.Extra)
-		body := map[string]string{"email": in.Email}
-		if in.Role != "" {
-			body["role"] = in.Role
+		if in.Role != "" && len(in.Add) == 0 {
+			return toolError("role is for the addresses in add: give add, or leave role out", map[string]any{"status": http.StatusBadRequest, "title": "role without add"}), nil, nil
 		}
-		res, err := s.c.do(ctx, hdr, tok, "POST", dropPath(in.Slug)+"/people", jsonBody(body), "application/json")
-		if err != nil {
-			return nil, nil, err
+		visibility := ""
+		if in.Visibility != "" {
+			res, err := s.c.do(ctx, hdr, tok, "PATCH", dropPath(in.Slug), jsonBody(map[string]string{"visibility": in.Visibility}), "application/json")
+			if err != nil {
+				return nil, nil, err
+			}
+			defer func() { _ = res.Body.Close() }()
+			if res.StatusCode >= 300 {
+				fail, err := s.fail(ctx, hdr, tok, res, in.Slug)
+				return fail, nil, err
+			}
+			var drop map[string]any
+			if err := decode(res, &drop); err != nil {
+				return nil, nil, err
+			}
+			visibility, _ = drop["visibility"].(string)
 		}
-		defer func() { _ = res.Body.Close() }()
-		// Adding an address already there is an update, not a conflict, so every refusal reaches the
-		// agent: a bad address or role, the 200-person cap, a drop that is not there.
-		if res.StatusCode >= 300 {
-			fail, err := s.fail(ctx, hdr, tok, res, in.Slug)
-			return fail, nil, err
+		for _, email := range in.Remove {
+			res, err := s.c.do(ctx, hdr, tok, "DELETE", dropPath(in.Slug)+"/people/"+url.PathEscape(email), nil, "")
+			if err != nil {
+				return nil, nil, err
+			}
+			// A 404 is either an address the drop does not have, which is where a repeated remove ends
+			// up, or a drop that does not exist. The list that follows tells the two apart: it answers
+			// no such drop for the second.
+			if res.StatusCode >= 300 && res.StatusCode != http.StatusNotFound {
+				fail, err := s.fail(ctx, hdr, tok, res, "")
+				_ = res.Body.Close()
+				return fail, nil, err
+			}
+			_ = res.Body.Close()
 		}
-		return s.peopleAfter(ctx, hdr, tok, in.Slug)
-	})
-}
-
-func (s *server) removePersonTool(srv *mcp.Server) {
-	t := &mcp.Tool{Name: "remove_person", Description: "Withdraw one address from a drop. Answers the remaining list. Only the owner or an admin may do this.", Annotations: destructive}
-	mcp.AddTool(srv, t, func(ctx context.Context, req *mcp.CallToolRequest, in removePersonIn) (*mcp.CallToolResult, any, error) {
-		tok, err := token(req)
-		if err != nil {
-			return nil, nil, err
+		for _, email := range in.Add {
+			body := map[string]string{"email": email}
+			if in.Role != "" {
+				body["role"] = in.Role
+			}
+			res, err := s.c.do(ctx, hdr, tok, "POST", dropPath(in.Slug)+"/people", jsonBody(body), "application/json")
+			if err != nil {
+				return nil, nil, err
+			}
+			// Adding an address already there is an update, not a conflict, so every refusal reaches the
+			// agent: a bad address or role, the 200-person cap, a drop that is not there.
+			if res.StatusCode >= 300 {
+				fail, err := s.fail(ctx, hdr, tok, res, in.Slug)
+				_ = res.Body.Close()
+				return fail, nil, err
+			}
+			_ = res.Body.Close()
 		}
-		hdr := outer(req.Extra)
-		res, err := s.c.do(ctx, hdr, tok, "DELETE", dropPath(in.Slug)+"/people/"+url.PathEscape(in.Email), nil, "")
-		if err != nil {
-			return nil, nil, err
-		}
-		defer func() { _ = res.Body.Close() }()
-		// A 404 is either an address the drop does not have, which is where a repeated remove ends
-		// up, or a drop that does not exist. The list that follows tells the two apart: it answers
-		// no such drop for the second.
-		if res.StatusCode >= 300 && res.StatusCode != http.StatusNotFound {
-			fail, err := s.fail(ctx, hdr, tok, res, "")
-			return fail, nil, err
-		}
-		return s.peopleAfter(ctx, hdr, tok, in.Slug)
+		return s.sharing(ctx, hdr, tok, in.Slug, visibility)
 	})
 }
 

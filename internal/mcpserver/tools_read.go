@@ -14,7 +14,7 @@ import (
 )
 
 type listDropsIn struct {
-	All    bool   `json:"all,omitempty" jsonschema:"every drop on the instance; admins only"`
+	All    bool   `json:"all,omitempty" jsonschema:"every drop you may see, not only your own"`
 	Query  string `json:"query,omitempty" jsonschema:"a substring of the name"`
 	Type   string `json:"type,omitempty" jsonschema:"only drops of this type (site); all drops when omitted"`
 	Limit  int    `json:"limit,omitempty" jsonschema:"page size, 1 to 200; 50 when omitted"`
@@ -28,7 +28,7 @@ type slugIn struct {
 func dropPath(slugName string) string { return "/api/v1/drops/" + url.PathEscape(slugName) }
 
 func (s *server) listDropsTool(srv *mcp.Server) {
-	t := &mcp.Tool{Name: "list_drops", Description: "The caller's own drops, newest update first, one page at a time. With all, every drop (admins only). A page with more after it carries nextCursor; pass it back as cursor for the next.",
+	t := &mcp.Tool{Name: "list_drops", Description: "The caller's own drops, newest update first, one page at a time. With all, every drop the caller may see: their own, the public ones and the restricted ones they were added to, and for an admin every drop. A page with more after it carries nextCursor; pass it back as cursor for the next.",
 		Annotations: readOnly, OutputSchema: s.dropPage}
 	mcp.AddTool(srv, t, func(ctx context.Context, req *mcp.CallToolRequest, in listDropsIn) (*mcp.CallToolResult, any, error) {
 		tok, err := token(req)
@@ -111,23 +111,6 @@ func (s *server) listVersionsTool(srv *mcp.Server) {
 		}
 		items, _ := page["items"].([]any)
 		return ok(fmt.Sprintf("%d versions of %s", len(items), in.Slug), page), page, nil
-	})
-}
-
-func (s *server) listPeopleTool(srv *mcp.Server) {
-	t := &mcp.Tool{Name: "list_people", Description: "The people a drop is shared with, each a viewer or an editor. Owner and admins only.", Annotations: readOnly}
-	mcp.AddTool(srv, t, func(ctx context.Context, req *mcp.CallToolRequest, in slugIn) (*mcp.CallToolResult, any, error) {
-		tok, err := token(req)
-		if err != nil {
-			return nil, nil, err
-		}
-		// The people list names the drop and nothing narrower: its only 404 is the drop's.
-		page, fail, err := s.readJSON(ctx, outer(req.Extra), tok, dropPath(in.Slug)+"/people", in.Slug)
-		if err != nil || fail != nil {
-			return fail, nil, err
-		}
-		items, _ := page["items"].([]any)
-		return ok(fmt.Sprintf("%d people on %s", len(items), in.Slug), page), page, nil
 	})
 }
 

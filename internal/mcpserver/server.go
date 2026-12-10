@@ -122,13 +122,9 @@ func (s *server) tools() []toolSpec {
 		{"create_upload", s.createUploadTool},
 		{"publish_version", s.publishVersionTool},
 		{"rename_drop", s.renameDropTool},
-		{"set_retention", s.setRetentionTool},
-		{"set_visibility", s.setVisibilityTool},
-		{"describe_drop", s.describeDropTool},
-		{"list_people", s.listPeopleTool},
+		{"update_drop", s.updateDropTool},
+		{"share_drop", s.shareDropTool},
 		{"get_platform_guide", s.platformGuideTool},
-		{"add_person", s.addPersonTool},
-		{"remove_person", s.removePersonTool},
 		{"delete_drop", s.deleteDropTool},
 		{"list_comments", s.listCommentsTool},
 		{"add_comment", s.addCommentTool},
@@ -151,8 +147,9 @@ var (
 	write       = &mcp.ToolAnnotations{ReadOnlyHint: false, DestructiveHint: boolp(false), IdempotentHint: false, OpenWorldHint: boolp(false)}
 	idempotent  = &mcp.ToolAnnotations{ReadOnlyHint: false, DestructiveHint: boolp(false), IdempotentHint: true, OpenWorldHint: boolp(false)}
 	destructive = &mcp.ToolAnnotations{ReadOnlyHint: false, DestructiveHint: boolp(true), IdempotentHint: true, OpenWorldHint: boolp(false)}
-	// anyRequest is fetch_from_drop's: what it does is the request's to say, so it is hinted as the
-	// most a request can do, a delete, and as not safe to repeat, a POST.
+	// anyRequest is fetch_from_drop's and run_query's: what a call does is the request's or the
+	// source's tool's to say, so it is hinted as the most one can do, a delete, and as not safe to
+	// repeat, a POST.
 	anyRequest = &mcp.ToolAnnotations{ReadOnlyHint: false, DestructiveHint: boolp(true), IdempotentHint: false, OpenWorldHint: boolp(false)}
 )
 

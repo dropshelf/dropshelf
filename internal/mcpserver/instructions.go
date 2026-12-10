@@ -13,7 +13,7 @@ const maxInstructions = 1400
 
 // connectorsSentence is the connectors flow (design 2026-10-26 section 14.3), said only where
 // connectors are on, since an agent told of tools it is not served would look for them.
-const connectorsSentence = " Company data: list_sources and describe_source show sources, run_query tries SQL or an MCP tool; queries go in _dropshelf/queries.yaml, read by dropshelf.connect(); pending waits for an admin; calls run as the viewer."
+const connectorsSentence = " Company data: list_sources and describe_source show sources, run_query tries SQL or an MCP tool; queries go in _dropshelf/queries.yaml, read by dropshelf.connect(); pending waits for an admin; SQL runs as its publisher, MCP tools as each visitor."
 
 // sharedSentence is the one database rule a page cannot set for itself, said only where the database
 // is on. MCP loop run one's checklist builder met it with no tool to answer it.
@@ -53,7 +53,7 @@ func Instructions(inst api.InstanceRepr) string {
 		"Every tool acts as the token's owner. "+
 		"A site's page can use platform APIs on its own host under /_dropshelf/: %s "+
 		"Before writing a site that uses them, call get_platform_guide and follow it. "+
-		"add_person adds a viewer or an editor, who may deploy too; only the owner or an admin sets who sees a drop. "+
+		"share_drop sets who sees a drop and adds viewers or editors, who can deploy; owner or admin only. "+
 		"With a shell, deploy a site built on disk: call create_upload once it is finished, run the curl command it returns, then publish_version. "+
 		"The agents guide (dropshelf://docs/agents) has the HTTP API. "+
 		"Before changing a drop, read its open change requests (list_comments); reply to and resolve those you fix. "+

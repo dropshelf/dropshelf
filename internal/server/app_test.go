@@ -867,7 +867,7 @@ func TestMCPThroughTheMountedHandler(t *testing.T) {
 
 	tools, err := s.ListTools(context.Background(), nil)
 	require.NoError(t, err)
-	require.Len(t, tools.Tools, 23)
+	require.Len(t, tools.Tools, 19)
 
 	res, err := s.CallTool(context.Background(), &mcp.CallToolParams{Name: "write_drop_files", Arguments: map[string]any{
 		"slug": "agent-demo", "type": "site", "note": "First", "files": []map[string]any{{"path": "index.html", "content": "<h1>from mcp</h1>"}}}})
@@ -899,7 +899,7 @@ func TestMCPThroughTheMountedHandler(t *testing.T) {
 	require.NoError(t, err)
 	require.Contains(t, res.StructuredContent.(map[string]any)["body"], "<h1>from mcp</h1>")
 
-	res, err = s.CallTool(context.Background(), &mcp.CallToolParams{Name: "set_visibility", Arguments: map[string]any{
+	res, err = s.CallTool(context.Background(), &mcp.CallToolParams{Name: "share_drop", Arguments: map[string]any{
 		"slug": "agent-demo", "visibility": "restricted"}})
 	require.NoError(t, err)
 	require.False(t, res.IsError, "%+v", res.Content)

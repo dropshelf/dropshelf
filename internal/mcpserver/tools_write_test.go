@@ -30,29 +30,29 @@ func TestRenameRetentionVisibilityAndViewers(t *testing.T) {
 	require.False(t, res.IsError, text(res))
 	require.Equal(t, "two", res.StructuredContent.(map[string]any)["slug"])
 
-	res = call(t, alice, "set_retention", map[string]any{"slug": "two", "retention": "forever"})
+	res = call(t, alice, "update_drop", map[string]any{"slug": "two", "retention": "forever"})
 	require.False(t, res.IsError, text(res))
 	require.Equal(t, "forever", res.StructuredContent.(map[string]any)["retention"])
 
-	res = call(t, alice, "set_visibility", map[string]any{"slug": "two", "visibility": "private"})
+	res = call(t, alice, "share_drop", map[string]any{"slug": "two", "visibility": "private"})
 	require.False(t, res.IsError, text(res))
 	require.Equal(t, "private", res.StructuredContent.(map[string]any)["visibility"], "the third value")
-	res = call(t, alice, "set_visibility", map[string]any{"slug": "two", "visibility": "restricted"})
+	// One call does both: the drop becomes restricted and bob is added to it.
+	res = call(t, alice, "share_drop", map[string]any{"slug": "two", "visibility": "restricted", "add": []string{"bob@example.com"}})
 	require.False(t, res.IsError, text(res))
 	require.Equal(t, "restricted", res.StructuredContent.(map[string]any)["visibility"])
-	res = call(t, alice, "add_person", map[string]any{"slug": "two", "email": "bob@example.com"})
-	require.False(t, res.IsError, text(res))
 	require.Len(t, res.StructuredContent.(map[string]any)["items"], 1)
-	res = call(t, alice, "remove_person", map[string]any{"slug": "two", "email": "bob@example.com"})
+	res = call(t, alice, "share_drop", map[string]any{"slug": "two", "remove": []string{"bob@example.com"}})
 	require.False(t, res.IsError, text(res))
 	require.Len(t, res.StructuredContent.(map[string]any)["items"], 0)
+	require.Equal(t, "restricted", res.StructuredContent.(map[string]any)["visibility"], "left out, the visibility is read and left alone")
 
 	res = call(t, h.session(t, "bob"), "rename_drop", map[string]any{"slug": "two", "newSlug": "three"})
 	require.True(t, res.IsError)
 	require.Contains(t, text(res), "no such drop", "bob may not see two, so it does not exist")
 }
 
-// Both viewer tools are declared idempotent, so a repeat call answers the list rather than the
+// share_drop is declared idempotent, so a repeat call answers the list rather than the
 // API's conflict or its missing grant, and only a missing drop is an error.
 func TestViewerToolsAreIdempotent(t *testing.T) {
 	h := newHarness(t)
@@ -61,23 +61,34 @@ func TestViewerToolsAreIdempotent(t *testing.T) {
 	alice := h.session(t, "alice")
 
 	for range 2 {
-		res := call(t, alice, "add_person", map[string]any{"slug": "vw", "email": "bob@example.com"})
+		res := call(t, alice, "share_drop", map[string]any{"slug": "vw", "add": []string{"bob@example.com"}})
 		require.False(t, res.IsError, text(res))
 		require.Len(t, res.StructuredContent.(map[string]any)["items"], 1)
 	}
 	for range 2 {
-		res := call(t, alice, "remove_person", map[string]any{"slug": "vw", "email": "bob@example.com"})
+		res := call(t, alice, "share_drop", map[string]any{"slug": "vw", "remove": []string{"bob@example.com"}})
 		require.False(t, res.IsError, text(res))
 		require.Len(t, res.StructuredContent.(map[string]any)["items"], 0)
 	}
 
-	res := call(t, alice, "remove_person", map[string]any{"slug": "nope", "email": "bob@example.com"})
+	res := call(t, alice, "share_drop", map[string]any{"slug": "nope", "remove": []string{"bob@example.com"}})
 	require.True(t, res.IsError)
 	require.Equal(t, "no such drop: nope", text(res))
 
-	res = call(t, alice, "add_person", map[string]any{"slug": "vw", "email": "not an address"})
+	res = call(t, alice, "share_drop", map[string]any{"slug": "vw", "add": []string{"not an address"}})
 	require.True(t, res.IsError, "a refusal other than the conflict still reaches the agent")
 	require.Contains(t, text(res), "Invalid email")
+
+	res = call(t, alice, "share_drop", map[string]any{"slug": "vw", "role": "editor"})
+	require.True(t, res.IsError, "a role with nobody to give it to is refused")
+	require.Contains(t, text(res), "role is for the addresses in add")
+
+	// A refusal stops the call, and what was done before it is kept: carol is added, the bad address is not.
+	res = call(t, alice, "share_drop", map[string]any{"slug": "vw", "add": []string{"carol@example.com", "not an address"}})
+	require.True(t, res.IsError)
+	res = call(t, alice, "share_drop", map[string]any{"slug": "vw"})
+	require.False(t, res.IsError, text(res))
+	require.Len(t, res.StructuredContent.(map[string]any)["items"], 1)
 }
 
 func TestPublishVersionAndDelete(t *testing.T) {
@@ -136,7 +147,7 @@ func TestPublishVersionReadsAVanishedVersionAsNoVersion(t *testing.T) {
 func TestSetRetentionRefusesTheOldWord(t *testing.T) {
 	h := newHarness(t)
 	h.seed(t, "alice", "one", map[string]string{"index.html": "a"})
-	res := call(t, h.session(t, "alice"), "set_retention", map[string]any{"slug": "one", "retention": "pinned"})
+	res := call(t, h.session(t, "alice"), "update_drop", map[string]any{"slug": "one", "retention": "pinned"})
 	require.True(t, res.IsError)
 	require.Contains(t, text(res), `renamed to "forever"`)
 }
@@ -147,7 +158,7 @@ func TestRetentionInputsDescribeForever(t *testing.T) {
 	require.NoError(t, err)
 	seen := 0
 	for _, tool := range tools.Tools {
-		if tool.Name != "set_retention" && tool.Name != "write_drop_files" {
+		if tool.Name != "update_drop" && tool.Name != "write_drop_files" {
 			continue
 		}
 		b, err := json.Marshal(tool.InputSchema)
@@ -159,7 +170,7 @@ func TestRetentionInputsDescribeForever(t *testing.T) {
 	require.Equal(t, 2, seen)
 }
 
-// TestAddPersonCarriesARole: add_person takes viewer or editor, keeps the role when it is left out,
+// TestAddPersonCarriesARole: share_drop takes viewer or editor, keeps the role when it is left out,
 // and answers the list with each person's role (design 2026-10-04 section 10).
 func TestAddPersonCarriesARole(t *testing.T) {
 	h := newHarness(t)
@@ -174,16 +185,16 @@ func TestAddPersonCarriesARole(t *testing.T) {
 		}
 		return ""
 	}
-	res := call(t, alice, "add_person", map[string]any{"slug": "crew", "email": "bob@example.com", "role": "editor"})
+	res := call(t, alice, "share_drop", map[string]any{"slug": "crew", "add": []string{"bob@example.com"}, "role": "editor"})
 	require.False(t, res.IsError, text(res))
 	require.Equal(t, "editor", roleOf(res, "bob@example.com"))
-	res = call(t, alice, "add_person", map[string]any{"slug": "crew", "email": "bob@example.com"})
+	res = call(t, alice, "share_drop", map[string]any{"slug": "crew", "add": []string{"bob@example.com"}})
 	require.False(t, res.IsError, text(res))
 	require.Equal(t, "editor", roleOf(res, "bob@example.com"), "left out, the role is kept")
-	res = call(t, alice, "list_people", map[string]any{"slug": "crew"})
+	res = call(t, alice, "share_drop", map[string]any{"slug": "crew"})
 	require.False(t, res.IsError, text(res))
 	require.Equal(t, "editor", roleOf(res, "bob@example.com"))
-	res = call(t, alice, "add_person", map[string]any{"slug": "crew", "email": "carol@example.com", "role": "owner"})
+	res = call(t, alice, "share_drop", map[string]any{"slug": "crew", "add": []string{"carol@example.com"}, "role": "owner"})
 	require.True(t, res.IsError)
 	require.Contains(t, text(res), "viewer or editor")
 }
@@ -196,32 +207,39 @@ func TestAddPersonAtTheCapIsAnError(t *testing.T) {
 	for i := 0; i < store.MaxGrantsPerDrop; i++ {
 		h.share(t, "alice", "full", fmt.Sprintf("p%d@example.com", i))
 	}
-	res := call(t, h.session(t, "alice"), "add_person", map[string]any{"slug": "full", "email": "one-more@example.com"})
+	res := call(t, h.session(t, "alice"), "share_drop", map[string]any{"slug": "full", "add": []string{"one-more@example.com"}})
 	require.True(t, res.IsError, text(res))
 	require.Contains(t, text(res), "200")
 }
 
-// describe_drop sets the name and the description, each only when given; an empty string clears.
+// update_drop sets the name, the description and the retention, each only when given; an empty
+// string clears a name or a description.
 func TestDescribeDrop(t *testing.T) {
 	h := newHarness(t)
 	h.seed(t, "alice", "desc", map[string]string{"index.html": "<h1>x</h1>"})
 	alice := h.session(t, "alice")
-	res := call(t, alice, "describe_drop", map[string]any{"slug": "desc", "name": "Lunch vote", "description": "Where we eat"})
+	res := call(t, alice, "update_drop", map[string]any{"slug": "desc", "name": "Lunch vote", "description": "Where we eat"})
 	require.False(t, res.IsError, text(res))
 	drop := res.StructuredContent.(map[string]any)
 	require.Equal(t, "Lunch vote", drop["name"])
 	require.Equal(t, "Where we eat", drop["description"])
 
-	res = call(t, alice, "describe_drop", map[string]any{"slug": "desc", "description": "Only this changes"})
+	res = call(t, alice, "update_drop", map[string]any{"slug": "desc", "description": "Only this changes"})
 	require.False(t, res.IsError, text(res))
 	drop = res.StructuredContent.(map[string]any)
 	require.Equal(t, "Lunch vote", drop["name"], "a field left out is left alone")
 	require.Equal(t, "Only this changes", drop["description"])
 
-	res = call(t, alice, "describe_drop", map[string]any{"slug": "desc", "name": ""})
+	res = call(t, alice, "update_drop", map[string]any{"slug": "desc", "name": ""})
 	require.False(t, res.IsError, text(res))
 	require.Nil(t, res.StructuredContent.(map[string]any)["name"], "an empty string clears")
 
-	res = call(t, alice, "describe_drop", map[string]any{"slug": "desc"})
+	res = call(t, alice, "update_drop", map[string]any{"slug": "desc", "name": "Lunch", "retention": "forever"})
+	require.False(t, res.IsError, text(res))
+	drop = res.StructuredContent.(map[string]any)
+	require.Equal(t, "Lunch", drop["name"])
+	require.Equal(t, "forever", drop["retention"], "one call changes both")
+
+	res = call(t, alice, "update_drop", map[string]any{"slug": "desc"})
 	require.True(t, res.IsError, "nothing to change is refused")
 }

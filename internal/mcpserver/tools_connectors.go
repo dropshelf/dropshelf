@@ -127,8 +127,10 @@ func (s *server) describeSourceTool(srv *mcp.Server) {
 }
 
 func (s *server) runQueryTool(srv *mcp.Server) {
-	t := &mcp.Tool{Name: "run_query", Description: "Try a query before putting it in a drop's _dropshelf/queries.yaml. On a database: one SELECT, checked as a deploy checks a drop's queries (your scope, a view's tables only through the view, read only, no denied functions), never cached, at most 100 rows; viewer parameters (:viewer_email and the like) are your own. On an MCP server: one tool the source allows, with its args, called once with your own connection; the answer's result is what the tool returned.",
-		Annotations: readOnly, OutputSchema: queryAnswerSchema()}
+	t := &mcp.Tool{Name: "run_query", Description: "Try a query before putting it in a drop's _dropshelf/queries.yaml. On a database: one SELECT, checked as a deploy checks a drop's queries (your scope, a view's tables only through the view, read only, no denied functions), never cached, at most 100 rows; viewer parameters (:viewer_email and the like) are your own. On an MCP server: one tool the source allows, with its args, called once with your own connection; the answer's result is what the tool returned, and a source that allows all tools may run one that writes.",
+		// A SELECT changes nothing, but the tool of an MCP source is the source's to allow, and one that
+		// allows all tools may run a tool that writes. The hint covers the most a call can do.
+		Annotations: anyRequest, OutputSchema: queryAnswerSchema()}
 	mcp.AddTool(srv, t, func(ctx context.Context, req *mcp.CallToolRequest, in runQueryIn) (*mcp.CallToolResult, any, error) {
 		tok, err := token(req)
 		if err != nil {

@@ -47,8 +47,8 @@ The tools are grouped as follows, and each has its own page under **Tools**:
 
 | Group | Tools |
 | --- | --- |
-| Drops | `list_drops`, `get_drop`, `describe_drop`, `write_drop_files`, `list_drop_files`, `read_drop_files`, `create_upload`, `fetch_from_drop`, `get_browser_link`, `rename_drop`, `set_retention`, `set_visibility`, `delete_drop` |
-| Versions and people | `list_versions`, `publish_version`, `list_people`, `add_person`, `remove_person` |
+| Drops | `list_drops`, `get_drop`, `update_drop`, `write_drop_files`, `list_drop_files`, `read_drop_files`, `create_upload`, `fetch_from_drop`, `get_browser_link`, `rename_drop`, `delete_drop` |
+| Versions and people | `list_versions`, `publish_version`, `share_drop` |
 | Comments | `list_comments`, `add_comment`, `reply_to_comment`, `resolve_comment` |
 | Data | `list_collections`, `list_documents`, `import_collection`, `delete_documents`, `wipe_collection`, `share_collection` |
 | Connectors | `list_sources`, `describe_source`, `run_query` |
@@ -62,7 +62,7 @@ Each tool carries the standard MCP annotations:
 | Annotation | Meaning |
 | --- | --- |
 | `readOnlyHint` | The tool changes nothing. |
-| `destructiveHint` | The tool can delete or replace data: `delete_drop`, `remove_person`, `delete_documents`, `import_collection` and `wipe_collection`, and `fetch_from_drop`, which sends whatever request it is given. |
+| `destructiveHint` | The tool can delete or replace data, or take access away: `delete_drop`, `share_drop`, `delete_documents`, `import_collection` and `wipe_collection`. Also `fetch_from_drop`, which sends whatever request it is given, and `run_query`, which can call a tool that writes on a source that allows every tool. |
 | `idempotentHint` | Calling the tool twice with the same arguments has the same effect as once. |
 | `openWorldHint` | `false` for every tool: each works only on this instance. |
 

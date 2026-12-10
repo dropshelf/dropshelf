@@ -61,12 +61,12 @@ func TestListVersionsAndViewers(t *testing.T) {
 	require.Equal(t, true, v["live"])
 	require.Equal(t, "https://v1--vv.drop.example.com", v["previewUrl"])
 
-	res = call(t, alice, "list_people", map[string]any{"slug": "vv"})
+	res = call(t, alice, "share_drop", map[string]any{"slug": "vv"})
 	require.False(t, res.IsError, text(res))
 	viewers := res.StructuredContent.(map[string]any)["items"].([]any)
 	require.Equal(t, "bob@example.com", viewers[0].(map[string]any)["email"])
 
-	res = call(t, h.session(t, "bob"), "list_people", map[string]any{"slug": "vv"})
+	res = call(t, h.session(t, "bob"), "share_drop", map[string]any{"slug": "vv"})
 	require.True(t, res.IsError, "a viewer is not a manager")
 	require.NotContains(t, text(res), "no such drop", "bob may see the drop, so the refusal is a permission answer")
 }
@@ -147,7 +147,7 @@ func TestReadToolsAreReadOnlyAndDropsCarryTheDropSchema(t *testing.T) {
 	for _, tool := range res.Tools {
 		byName[tool.Name] = tool
 	}
-	for _, name := range []string{"list_drops", "get_drop", "list_versions", "list_people"} {
+	for _, name := range []string{"list_drops", "get_drop", "list_versions"} {
 		tool := byName[name]
 		require.NotNil(t, tool, name)
 		requireHints(t, name, hints{readOnly: true, destructive: false, idempotent: true, openWorld: false}, tool.Annotations)
@@ -289,4 +289,25 @@ func TestListDropsFiltersByType(t *testing.T) {
 	require.Contains(t, text(res), "1 drops", "no type lists all drops")
 	items := res.StructuredContent.(map[string]any)["items"].([]any)
 	require.Equal(t, "site", items[0].(map[string]any)["type"])
+}
+
+// list_drops with all answers every drop the caller may see, for a member too: another member's
+// public drop is listed, and without all it is not.
+func TestListDropsAllShowsAMemberWhatTheyMaySee(t *testing.T) {
+	h := newHarness(t)
+	h.seed(t, "bob", "bobs-public", map[string]string{"index.html": "b"})
+	alice := h.session(t, "alice")
+	slugs := func(res *mcp.CallToolResult) []any {
+		var out []any
+		for _, it := range res.StructuredContent.(map[string]any)["items"].([]any) {
+			out = append(out, it.(map[string]any)["slug"])
+		}
+		return out
+	}
+	res := call(t, alice, "list_drops", map[string]any{})
+	require.False(t, res.IsError, text(res))
+	require.NotContains(t, slugs(res), "bobs-public")
+	res = call(t, alice, "list_drops", map[string]any{"all": true})
+	require.False(t, res.IsError, text(res))
+	require.Contains(t, slugs(res), "bobs-public", "a member is not an admin, and all still lists what they may open")
 }
