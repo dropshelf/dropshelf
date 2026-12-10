@@ -14,8 +14,8 @@ import (
 
 // The review loop's tools (design 2026-10-24 section 7). Their flags are named for the case that is
 // not the default, because an input is a Go struct whose schema the SDK infers and an omitted bool is
-// false: resolve_comment with only a comment id resolves, and list_comments with only a slug lists
-// what is still unresolved.
+// false: reply_to_comment with only a body replies and leaves the comment as it is, and list_comments
+// with only a slug lists what is still unresolved.
 
 type listCommentsIn struct {
 	Slug   string `json:"slug" jsonschema:"the drop's name, the first label of its address"`
@@ -33,14 +33,9 @@ type addCommentIn struct {
 type replyIn struct {
 	Slug      string `json:"slug" jsonschema:"the drop's name, the first label of its address"`
 	CommentID string `json:"comment_id" jsonschema:"the top-level comment to answer: its number on the drop (as people write #4, give 4) or its id, as list_comments shows them"`
-	Body      string `json:"body" jsonschema:"the reply, plain text; say what changed and in which version"`
+	Body      string `json:"body,omitempty" jsonschema:"the reply, plain text; say what changed and in which version. Omit to resolve or reopen without a reply"`
 	Resolve   bool   `json:"resolve,omitempty" jsonschema:"also mark the comment resolved, for a change request this reply says is fixed; the comment stays open when omitted"`
-}
-
-type resolveIn struct {
-	Slug      string `json:"slug" jsonschema:"the drop's name, the first label of its address"`
-	CommentID string `json:"comment_id" jsonschema:"the top-level comment: its number on the drop (as people write #4, give 4) or its id, as list_comments shows them"`
-	Reopen    bool   `json:"reopen,omitempty" jsonschema:"reopen a resolved comment instead of resolving it"`
+	Reopen    bool   `json:"reopen,omitempty" jsonschema:"reopen a resolved change request, when the fix did not hold"`
 }
 
 func commentPath(slugName, id string) string {
@@ -96,7 +91,7 @@ func (s *server) listCommentsTool(srv *mcp.Server) {
 // it found where the next person, or the next agent's list_comments, reads it. A pin on the page is
 // placed in the dashboard or with the CLI: it needs the page's rendered layout, which no tool has.
 func (s *server) addCommentTool(srv *mcp.Server) {
-	t := &mcp.Tool{Name: "add_comment", Description: "Write a comment on a drop, as the token's owner; anyone who can open the drop may. With change_request it asks for a fix: it counts as open until resolved, and list_comments shows it to whoever changes the drop next. One comment per thing to fix. To answer a comment that is already there, use reply_to_comment.",
+	t := &mcp.Tool{Name: "add_comment", Description: "Write a comment on a drop, as the token's owner; anyone who can open the drop may. With change_request it asks for a fix: it counts as open until resolved, and list_comments shows it to whoever changes the drop next. One comment per thing to fix. To answer, resolve or reopen a comment that is already there, use reply_to_comment.",
 		Annotations: write}
 	mcp.AddTool(srv, t, func(ctx context.Context, req *mcp.CallToolRequest, in addCommentIn) (*mcp.CallToolResult, any, error) {
 		tok, err := token(req)
@@ -130,93 +125,79 @@ func (s *server) addCommentTool(srv *mcp.Server) {
 }
 
 func (s *server) replyToCommentTool(srv *mcp.Server) {
-	t := &mcp.Tool{Name: "reply_to_comment", Description: "Answer a top-level comment on a drop, as the token's owner. After a deploy that fixes what a change request asked for, say what changed and pass resolve, which marks it resolved in the same call: the answer is the reply, with the comment it resolved as resolvedComment.",
+	t := &mcp.Tool{Name: "reply_to_comment", Description: "Answer a top-level comment on a drop, as the token's owner: reply with body, mark a change request resolved with resolve, or reopen one with reopen. After a deploy that fixes what a change request asked for, say what changed and pass resolve in the same call: the answer is the reply, with the comment it resolved as resolvedComment. resolve or reopen without a body answers the comment itself. Only a change request is resolved; other comments are conversation. The owner, an editor, an admin or the comment's author may resolve or reopen, and its author is told.",
 		Annotations: write}
 	mcp.AddTool(srv, t, func(ctx context.Context, req *mcp.CallToolRequest, in replyIn) (*mcp.CallToolResult, any, error) {
 		tok, err := token(req)
 		if err != nil {
 			return nil, nil, err
 		}
+		if in.Resolve && in.Reopen {
+			return toolError("resolve and reopen are opposites: give one", map[string]any{"status": http.StatusBadRequest, "title": "resolve and reopen"}), nil, nil
+		}
+		if in.Body == "" && !in.Resolve && !in.Reopen {
+			return toolError("nothing to do: give a body, resolve or reopen", map[string]any{"status": http.StatusBadRequest, "title": "nothing to do"}), nil, nil
+		}
 		hdr := outer(req.Extra)
-		res, err := s.c.do(ctx, hdr, tok, "POST", dropPath(in.Slug)+"/comments", jsonBody(map[string]string{"body": in.Body, "parentId": in.CommentID}), "application/json")
-		if err != nil {
-			return nil, nil, err
-		}
-		defer func() { _ = res.Body.Close() }()
-		if res.StatusCode != http.StatusCreated {
-			fail, err := s.fail(ctx, hdr, tok, res, "")
-			return fail, nil, err
-		}
 		var out map[string]any
-		if err := decode(res, &out); err != nil {
-			return nil, nil, err
-		}
-		if !in.Resolve {
-			return ok(fmt.Sprintf("replied on %s", in.Slug), out), out, nil
-		}
-		// The reply stands whatever the resolve answers, so a refusal says so: the agent must not
-		// send the reply again.
-		done, err := s.c.do(ctx, hdr, tok, "PUT", commentPath(in.Slug, in.CommentID)+"/resolved", nil, "application/json")
-		if err != nil {
-			return nil, nil, err
-		}
-		defer func() { _ = done.Body.Close() }()
-		if done.StatusCode != http.StatusOK {
-			fail, err := s.fail(ctx, hdr, tok, done, "")
+		if in.Body != "" {
+			res, err := s.c.do(ctx, hdr, tok, "POST", dropPath(in.Slug)+"/comments", jsonBody(map[string]string{"body": in.Body, "parentId": in.CommentID}), "application/json")
 			if err != nil {
 				return nil, nil, err
 			}
-			if tc, isText := fail.Content[0].(*mcp.TextContent); isText {
-				tc.Text = "the reply was written, and the comment was not resolved: " + tc.Text
+			defer func() { _ = res.Body.Close() }()
+			if res.StatusCode != http.StatusCreated {
+				fail, err := s.fail(ctx, hdr, tok, res, "")
+				return fail, nil, err
+			}
+			if err := decode(res, &out); err != nil {
+				return nil, nil, err
+			}
+			if !in.Resolve && !in.Reopen {
+				return ok(fmt.Sprintf("replied on %s", in.Slug), out), out, nil
+			}
+		}
+		method, done, key := "PUT", "resolved", "resolvedComment"
+		if in.Reopen {
+			method, done, key = "DELETE", "reopened", "reopenedComment"
+		}
+		// The reply stands whatever this answers, so a refusal says so: the agent must not send the
+		// reply again.
+		state, err := s.c.do(ctx, hdr, tok, method, commentPath(in.Slug, in.CommentID)+"/resolved", nil, "application/json")
+		if err != nil {
+			return nil, nil, err
+		}
+		defer func() { _ = state.Body.Close() }()
+		if state.StatusCode != http.StatusOK {
+			fail, err := s.fail(ctx, hdr, tok, state, "")
+			if err != nil {
+				return nil, nil, err
+			}
+			if tc, isText := fail.Content[0].(*mcp.TextContent); isText && out != nil {
+				tc.Text = "the reply was written, and the comment was not " + done + ": " + tc.Text
 			}
 			return fail, nil, nil
 		}
-		// The reply's own resolved is null, as any reply's is. What the agent asked is whether the
-		// comment it answered is resolved now, so that comment's state goes into the answer.
 		var parent map[string]any
-		if err := decode(done, &parent); err != nil {
+		if err := decode(state, &parent); err != nil {
 			return nil, nil, err
 		}
+		// With no reply, the answer is the comment itself.
+		if out == nil {
+			return ok(fmt.Sprintf("comment %s on %s", done, in.Slug), parent), parent, nil
+		}
+		// The reply's own resolved is null, as any reply's is. What the agent asked is the state of the
+		// comment it answered, so that comment goes into the answer.
 		on := map[string]any{}
 		for _, k := range []string{"id", "number", "changeRequest", "resolved"} {
 			on[k] = parent[k]
 		}
-		out["resolvedComment"] = on
+		out[key] = on
 		which := "the comment"
 		if n, isNum := parent["number"].(float64); isNum {
 			which = fmt.Sprintf("comment #%d", int(n))
 		}
-		return ok(fmt.Sprintf("replied on %s, and %s is resolved", in.Slug, which), out), out, nil
-	})
-}
-
-func (s *server) resolveCommentTool(srv *mcp.Server) {
-	t := &mcp.Tool{Name: "resolve_comment", Description: "Mark a change request resolved, or reopen it with reopen; other comments are conversation and are not resolved. Its author is told and can reopen it. The owner, an editor, an admin or the comment's author may do this.",
-		Annotations: idempotent}
-	mcp.AddTool(srv, t, func(ctx context.Context, req *mcp.CallToolRequest, in resolveIn) (*mcp.CallToolResult, any, error) {
-		tok, err := token(req)
-		if err != nil {
-			return nil, nil, err
-		}
-		method, done := "PUT", "resolved"
-		if in.Reopen {
-			method, done = "DELETE", "reopened"
-		}
-		hdr := outer(req.Extra)
-		res, err := s.c.do(ctx, hdr, tok, method, commentPath(in.Slug, in.CommentID)+"/resolved", nil, "application/json")
-		if err != nil {
-			return nil, nil, err
-		}
-		defer func() { _ = res.Body.Close() }()
-		if res.StatusCode != http.StatusOK {
-			fail, err := s.fail(ctx, hdr, tok, res, "")
-			return fail, nil, err
-		}
-		var out map[string]any
-		if err := decode(res, &out); err != nil {
-			return nil, nil, err
-		}
-		return ok(fmt.Sprintf("comment %s on %s", done, in.Slug), out), out, nil
+		return ok(fmt.Sprintf("replied on %s, and %s is %s", in.Slug, which, done), out), out, nil
 	})
 }
 

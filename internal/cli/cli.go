@@ -15,7 +15,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -228,18 +227,35 @@ func (a *app) describe(err error) string {
 	return err.Error()
 }
 
+// helpGroups is the order root help lists the commands in: by the job a person has in mind, since
+// an alphabetical list puts completion beside checkout and leaves the reader to find the workflow.
+// Every command is in exactly one group, which a test holds.
+var helpGroups = []struct {
+	title string
+	names []string
+}{
+	{"Work on a folder", []string{"push", "publish", "pull", "status", "diff", "link", "unlink", "checkout"}},
+	{"Look at a drop", []string{"list", "get", "versions", "ls", "cat", "open", "fetch"}},
+	{"Share it and answer feedback", []string{"share", "comments", "set", "rename", "rm"}},
+	{"A drop's data", []string{"db", "assets", "sources", "connections"}},
+	{"Guides and setup", []string{"guide", "types", "skills", "login", "logout", "whoami", "version", "upgrade", "completion"}},
+}
+
 func (a *app) help(w io.Writer) {
-	names := make([]string, 0, len(commands))
-	for n := range commands {
-		names = append(names, n)
-	}
-	sort.Strings(names)
 	_, _ = fmt.Fprintln(w, "dropshelf: push a folder to a drop, publish it, and pull what others published.")
-	_, _ = fmt.Fprintln(w, "\nCommands:")
-	for _, n := range names {
-		_, _ = fmt.Fprintf(w, "  %-10s %s\n", n, commands[n].summary)
+	_, _ = fmt.Fprintln(w, "\nPublish a new drop from its built folder, live at once:")
+	_, _ = fmt.Fprintln(w, "  dropshelf push --type site --slug lunch-votes --note \"First version\"")
+	_, _ = fmt.Fprintln(w, "\nChange a drop that exists, starting in an empty folder:")
+	_, _ = fmt.Fprintln(w, "  dropshelf link lunch-votes                  brings its published files")
+	_, _ = fmt.Fprintln(w, "  dropshelf push --note \"Fixed the header\"    a draft, with only what changed")
+	_, _ = fmt.Fprintln(w, "  dropshelf publish                           makes that draft live")
+	for _, g := range helpGroups {
+		_, _ = fmt.Fprintf(w, "\n%s:\n", g.title)
+		for _, n := range g.names {
+			_, _ = fmt.Fprintf(w, "  %-11s %s\n", n, commands[n].summary)
+		}
 	}
-	_, _ = fmt.Fprintln(w, "\nEvery command takes --json, --instance URL and -d SLUG.")
+	_, _ = fmt.Fprintln(w, "\nEvery command takes --json, --instance URL and -d SLUG. dropshelf <command> -h shows its flags.")
 }
 
 // flags is a command's flag set with the global flags on it.

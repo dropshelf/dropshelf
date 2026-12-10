@@ -2,7 +2,7 @@
   "tools": [
     {
       "name": "add_comment",
-      "description": "Write a comment on a drop, as the token's owner; anyone who can open the drop may. With change_request it asks for a fix: it counts as open until resolved, and list_comments shows it to whoever changes the drop next. One comment per thing to fix. To answer a comment that is already there, use reply_to_comment.",
+      "description": "Write a comment on a drop, as the token's owner; anyone who can open the drop may. With change_request it asks for a fix: it counts as open until resolved, and list_comments shows it to whoever changes the drop next. One comment per thing to fix. To answer, resolve or reopen a comment that is already there, use reply_to_comment.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
@@ -2450,53 +2450,24 @@
     },
     {
       "name": "reply_to_comment",
-      "description": "Answer a top-level comment on a drop, as the token's owner. After a deploy that fixes what a change request asked for, say what changed and pass resolve, which marks it resolved in the same call: the answer is the reply, with the comment it resolved as resolvedComment.",
+      "description": "Answer a top-level comment on a drop, as the token's owner: reply with body, mark a change request resolved with resolve, or reopen one with reopen. After a deploy that fixes what a change request asked for, say what changed and pass resolve in the same call: the answer is the reply, with the comment it resolved as resolvedComment. resolve or reopen without a body answers the comment itself. Only a change request is resolved; other comments are conversation. The owner, an editor, an admin or the comment's author may resolve or reopen, and its author is told.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
           "body": {
-            "description": "the reply, plain text; say what changed and in which version",
+            "description": "the reply, plain text; say what changed and in which version. Omit to resolve or reopen without a reply",
             "type": "string"
           },
           "comment_id": {
             "description": "the top-level comment to answer: its number on the drop (as people write #4, give 4) or its id, as list_comments shows them",
             "type": "string"
           },
-          "resolve": {
-            "description": "also mark the comment resolved, for a change request this reply says is fixed; the comment stays open when omitted",
+          "reopen": {
+            "description": "reopen a resolved change request, when the fix did not hold",
             "type": "boolean"
           },
-          "slug": {
-            "description": "the drop's name, the first label of its address",
-            "type": "string"
-          }
-        },
-        "required": [
-          "slug",
-          "comment_id",
-          "body"
-        ],
-        "type": "object"
-      },
-      "annotations": {
-        "destructiveHint": false,
-        "idempotentHint": false,
-        "openWorldHint": false,
-        "readOnlyHint": false
-      }
-    },
-    {
-      "name": "resolve_comment",
-      "description": "Mark a change request resolved, or reopen it with reopen; other comments are conversation and are not resolved. Its author is told and can reopen it. The owner, an editor, an admin or the comment's author may do this.",
-      "inputSchema": {
-        "additionalProperties": false,
-        "properties": {
-          "comment_id": {
-            "description": "the top-level comment: its number on the drop (as people write #4, give 4) or its id, as list_comments shows them",
-            "type": "string"
-          },
-          "reopen": {
-            "description": "reopen a resolved comment instead of resolving it",
+          "resolve": {
+            "description": "also mark the comment resolved, for a change request this reply says is fixed; the comment stays open when omitted",
             "type": "boolean"
           },
           "slug": {
@@ -2512,7 +2483,7 @@
       },
       "annotations": {
         "destructiveHint": false,
-        "idempotentHint": true,
+        "idempotentHint": false,
         "openWorldHint": false,
         "readOnlyHint": false
       }

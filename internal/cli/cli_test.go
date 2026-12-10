@@ -277,3 +277,32 @@ func TestHelpShowsHowACommandIsCalled(t *testing.T) {
 		require.True(t, strings.HasPrefix(e.err.String(), "dropshelf "+name), "%s: %s", name, e.err.String())
 	}
 }
+
+// Root help lists every command once, under the job it belongs to, after the two ways a person
+// starts: a new drop, and a drop that exists. A command added without a group fails here.
+func TestRootHelpGroupsEveryCommandByJob(t *testing.T) {
+	seen := map[string]int{}
+	for _, g := range helpGroups {
+		require.NotEmpty(t, g.title)
+		for _, n := range g.names {
+			_, ok := commands[n]
+			require.True(t, ok, "%s is in a help group but is not a command", n)
+			seen[n]++
+		}
+	}
+	for name := range commands {
+		require.Equal(t, 1, seen[name], "%s is in exactly one help group", name)
+	}
+
+	e := newTEnv(t)
+	require.Equal(t, ExitOK, e.run("help"))
+	out := e.out.String()
+	first := strings.Index(out, "dropshelf push --type site")
+	list := strings.Index(out, "\nWork on a folder:\n")
+	require.Greater(t, first, 0, out)
+	require.Greater(t, list, first, "the examples come before the list")
+	require.Contains(t, out, "dropshelf link lunch-votes")
+	for name := range commands {
+		require.Contains(t, out, "\n  "+name+" ", name)
+	}
+}

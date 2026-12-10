@@ -6,7 +6,8 @@ description: Publish and update drops (static sites hosted on the organisation's
 
 `dropshelf` publishes a folder as a drop on the organisation's dropshelf instance and keeps it in step
 with it. A drop is a static site at its own address under the instance's domain. Each push makes a
-version from only the files that changed. A version is a draft until it is published.
+version from only the files that changed. The first push of a new drop goes live. Every later push is
+a draft until it is published.
 
 ## Before you start
 

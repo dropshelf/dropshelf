@@ -36,9 +36,9 @@ func TestCommentToolsRoundTrip(t *testing.T) {
 
 	res = call(t, alice, "reply_to_comment", map[string]any{"slug": "board", "comment_id": id, "body": "Fixed in v2: March is blue."})
 	require.False(t, res.IsError, text(res))
-	res = call(t, alice, "resolve_comment", map[string]any{"slug": "board", "comment_id": id})
+	res = call(t, alice, "reply_to_comment", map[string]any{"slug": "board", "comment_id": id, "resolve": true})
 	require.False(t, res.IsError, text(res))
-	require.NotNil(t, res.StructuredContent.(map[string]any)["resolved"], "resolving with only the id resolves")
+	require.NotNil(t, res.StructuredContent.(map[string]any)["resolved"], "resolve with no body resolves, and answers the comment")
 
 	res = call(t, alice, "list_comments", map[string]any{"slug": "board"})
 	require.Empty(t, commentsOf(t, res.StructuredContent.(map[string]any)))
@@ -50,7 +50,7 @@ func TestCommentToolsRoundTrip(t *testing.T) {
 	reply := items[0]["replies"].([]any)[0].(map[string]any)
 	require.Equal(t, "MCP", reply["via"], "the harness's bearer principals carry no grant")
 
-	res = call(t, alice, "resolve_comment", map[string]any{"slug": "board", "comment_id": id, "reopen": true})
+	res = call(t, alice, "reply_to_comment", map[string]any{"slug": "board", "comment_id": id, "reopen": true})
 	require.False(t, res.IsError, text(res))
 	require.Nil(t, res.StructuredContent.(map[string]any)["resolved"])
 	res = call(t, alice, "list_comments", map[string]any{"slug": "board"})
@@ -68,7 +68,7 @@ func TestCommentToolsTakeANumber(t *testing.T) {
 	require.Equal(t, float64(1), commentsOf(t, res.StructuredContent.(map[string]any))[0]["number"])
 	res = call(t, alice, "reply_to_comment", map[string]any{"slug": "board", "comment_id": "1", "body": "Fixed in v2."})
 	require.False(t, res.IsError, text(res))
-	res = call(t, alice, "resolve_comment", map[string]any{"slug": "board", "comment_id": "1"})
+	res = call(t, alice, "reply_to_comment", map[string]any{"slug": "board", "comment_id": "1", "resolve": true})
 	require.False(t, res.IsError, text(res))
 	require.NotNil(t, res.StructuredContent.(map[string]any)["resolved"])
 }
@@ -80,7 +80,7 @@ func TestResolveCommentNeedsTheRight(t *testing.T) {
 	bob := h.session(t, "bob")
 	res := call(t, bob, "list_comments", map[string]any{"slug": "board"})
 	id := commentsOf(t, res.StructuredContent.(map[string]any))[0]["id"].(string)
-	res = call(t, bob, "resolve_comment", map[string]any{"slug": "board", "comment_id": id})
+	res = call(t, bob, "reply_to_comment", map[string]any{"slug": "board", "comment_id": id, "resolve": true})
 	require.True(t, res.IsError)
 	require.Contains(t, text(res), "Forbidden")
 	require.Equal(t, float64(403), res.StructuredContent.(map[string]any)["status"])
@@ -179,4 +179,15 @@ func TestReplyCanResolveInTheSameCall(t *testing.T) {
 	res = call(t, alice, "list_comments", map[string]any{"slug": "board", "all": true})
 	items := commentsOf(t, res.StructuredContent.(map[string]any))
 	require.Len(t, items[1]["replies"].([]any), 1, "the reply stands")
+
+	// A reply can reopen: the fix did not hold, and the answer names the comment it reopened.
+	res = call(t, alice, "reply_to_comment", map[string]any{"slug": "board", "comment_id": "1", "body": "Still grey on mobile.", "reopen": true})
+	require.False(t, res.IsError, text(res))
+	require.Equal(t, "replied on board, and comment #1 is reopened", text(res))
+	require.Nil(t, res.StructuredContent.(map[string]any)["reopenedComment"].(map[string]any)["resolved"])
+
+	res = call(t, alice, "reply_to_comment", map[string]any{"slug": "board", "comment_id": "1", "resolve": true, "reopen": true})
+	require.True(t, res.IsError, "opposites are refused")
+	res = call(t, alice, "reply_to_comment", map[string]any{"slug": "board", "comment_id": "1"})
+	require.True(t, res.IsError, "nothing to do is refused")
 }

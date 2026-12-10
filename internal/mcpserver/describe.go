@@ -53,7 +53,7 @@ var toolRequires = map[string]string{
 	"list_drops": "", "get_drop": "", "list_versions": "", "create_upload": "",
 	"publish_version": "", "rename_drop": "", "update_drop": "", "share_drop": "",
 	"get_platform_guide": "", "delete_drop": "", "list_comments": "", "add_comment": "", "reply_to_comment": "",
-	"resolve_comment": "", "write_drop_files": "", "list_drop_files": "", "read_drop_files": "", "get_type_guide": "", "fetch_from_drop": "",
+	"write_drop_files": "", "list_drop_files": "", "read_drop_files": "", "get_type_guide": "", "fetch_from_drop": "",
 	"list_collections": "platform.db", "list_documents": "platform.db", "import_collection": "platform.db",
 	"delete_documents": "platform.db", "wipe_collection": "platform.db", "share_collection": "platform.db",
 	"list_sources": "connectors", "describe_source": "connectors", "run_query": "connectors",

@@ -42,12 +42,10 @@ var wantAnnotations = map[string]hints{
 	"list_comments":     {readOnly: true, destructive: false, idempotent: true, openWorld: false},
 	"add_comment":       {readOnly: false, destructive: false, idempotent: false, openWorld: false},
 	"reply_to_comment":  {readOnly: false, destructive: false, idempotent: false, openWorld: false},
-	// Idempotent in each direction: resolving a resolved comment, or reopening an open one, changes nothing.
-	"resolve_comment":  {readOnly: false, destructive: false, idempotent: true, openWorld: false},
-	"write_drop_files": {readOnly: false, destructive: false, idempotent: false, openWorld: false},
-	"list_drop_files":  {readOnly: true, destructive: false, idempotent: true, openWorld: false},
-	"read_drop_files":  {readOnly: true, destructive: false, idempotent: true, openWorld: false},
-	"get_type_guide":   {readOnly: true, destructive: false, idempotent: true, openWorld: false},
+	"write_drop_files":  {readOnly: false, destructive: false, idempotent: false, openWorld: false},
+	"list_drop_files":   {readOnly: true, destructive: false, idempotent: true, openWorld: false},
+	"read_drop_files":   {readOnly: true, destructive: false, idempotent: true, openWorld: false},
+	"get_type_guide":    {readOnly: true, destructive: false, idempotent: true, openWorld: false},
 	// It sends whatever request it is given, a DELETE included, so a client should confirm it as one.
 	"fetch_from_drop": {readOnly: false, destructive: true, idempotent: false, openWorld: false},
 	// The connector tools read through the API. run_query runs a SELECT or one tool of an MCP source,
@@ -100,7 +98,7 @@ func TestEveryToolCarriesTheFourAnnotationsFromTheTable(t *testing.T) {
 	for name := range wantAnnotations {
 		require.True(t, seen[name], "tool %s is in the table but not served", name)
 	}
-	require.Len(t, res.Tools, 29)
+	require.Len(t, res.Tools, 28)
 }
 
 // Every tool that answers a drop declares the API's Drop schema with references inlined.
@@ -145,5 +143,5 @@ func TestDataToolsFollowTheSwitch(t *testing.T) {
 	}
 	res, err := newHarness(t).session(t, "alice").ListTools(context.Background(), nil)
 	require.NoError(t, err)
-	require.Len(t, res.Tools, 18)
+	require.Len(t, res.Tools, 17)
 }
