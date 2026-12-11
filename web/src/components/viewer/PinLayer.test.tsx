@@ -1,0 +1,112 @@
+import { act, fireEvent, render, screen } from '@testing-library/react'
+import { useRef } from 'react'
+import { afterEach, beforeEach, expect, test, vi } from 'vitest'
+import PinLayer from './PinLayer'
+import type { Tracked } from './usePinBridge'
+
+// The layer fills a stage of 1000 by 700; the frame sits 16px in; the child is 360 by 200.
+let frameBox = { left: 16, top: 16, width: 968, height: 668 }
+const rect = (b: { left: number; top: number; width: number; height: number }) => ({ ...b, x: b.left, y: b.top, right: b.left + b.width, bottom: b.top + b.height, toJSON: () => b }) as DOMRect
+
+beforeEach(() => {
+  frameBox = { left: 16, top: 16, width: 968, height: 668 }
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+    if (this.tagName === 'IFRAME') return rect(frameBox)
+    if (this.dataset.pinLayer !== undefined) return rect({ left: 0, top: 0, width: 1000, height: 700 })
+    if (this.dataset.side !== undefined) return rect({ left: 0, top: 0, width: 360, height: 200 })
+    return rect({ left: 0, top: 0, width: 0, height: 0 })
+  })
+})
+afterEach(() => {
+  vi.restoreAllMocks()
+  vi.useRealTimers()
+})
+
+function Harness({ tracked, hold = false }: { tracked: Tracked | null; hold?: boolean }) {
+  const frame = useRef<HTMLIFrameElement>(null)
+  return (
+    <div data-testid="scroller">
+      <iframe ref={frame} title="page" />
+      <PinLayer frame={frame} tracked={tracked} holdOutOfView={hold}>
+        {(at) => (
+          <p data-testid="child" data-settling={String(at.settling)}>
+            {at.side}
+          </p>
+        )}
+      </PinLayer>
+    </div>
+  )
+}
+const at = (left: number, top: number, inView = true): Tracked => ({ id: 'C1', rect: { left, top, width: 26, height: 26 }, inView })
+const where = () => {
+  const box = screen.getByTestId('child').parentElement!
+  return { left: box.style.left, top: box.style.top, side: box.dataset.side }
+}
+
+test('renders nothing without a rectangle', () => {
+  const r = render(<Harness tracked={null} />)
+  expect(r.container.querySelector('[data-pin-layer]')).toBeNull()
+  r.rerender(<Harness tracked={{ id: 'C1', rect: null, inView: false }} />)
+  expect(screen.queryByTestId('child')).toBeNull()
+  expect(r.container.querySelector('[data-pin-layer]')).toBeNull()
+})
+
+test('places its child below and to the right of the pin, in the layer', () => {
+  render(<Harness tracked={at(100, 100)} />)
+  expect(where()).toEqual({ left: '150px', top: '150px', side: 'below-right' })
+  expect(screen.getByTestId('child')).toHaveTextContent('below-right')
+  // The child takes presses; the layer around it lets them through to the page.
+  expect(screen.getByTestId('child').parentElement).toHaveClass('pointer-events-auto')
+})
+
+test('renders nothing when the pin is out of view, unless told to hold', () => {
+  const r = render(<Harness tracked={at(100, -300, false)} />)
+  expect(screen.queryByTestId('child')).toBeNull()
+  r.rerender(<Harness tracked={at(100, -300, false)} hold />)
+  // Held at the frame's top edge: the pin counts as at top 0.
+  expect(where()).toEqual({ left: '150px', top: `${16 + 0 + 26 + 8}px`, side: 'below-right' })
+})
+
+test('follows a new rectangle', () => {
+  const r = render(<Harness tracked={at(100, 100)} />)
+  r.rerender(<Harness tracked={at(900, 600)} />)
+  expect(where()).toEqual({ left: `${16 + 900 - 8 - 360}px`, top: `${16 + 600 - 8 - 200}px`, side: 'above-left' })
+})
+
+test("adds the scroll of the frame's container", () => {
+  render(<Harness tracked={at(100, 300)} />)
+  expect(where().top).toBe(`${16 + 300 + 26 + 8}px`)
+  // The stage scrolled by 120: the frame is that much higher in the layer.
+  frameBox = { ...frameBox, top: 16 - 120 }
+  fireEvent.scroll(screen.getByTestId('scroller'))
+  expect(where().top).toBe(`${16 - 120 + 300 + 26 + 8}px`)
+})
+
+test('says how tall the stage is, for what it holds to size itself by', () => {
+  const r = render(<Harness tracked={at(100, 100)} />)
+  expect((r.container.querySelector('[data-pin-layer]') as HTMLElement).style.getPropertyValue('--stage-h')).toBe('700px')
+})
+
+test('settling is true for 300 ms after a jump', () => {
+  vi.useFakeTimers()
+  const r = render(<Harness tracked={at(100, 100)} />)
+  const settling = () => screen.getByTestId('child').dataset.settling
+  // Appearing is not a jump, and nor is a small move.
+  expect(settling()).toBe('false')
+  r.rerender(<Harness tracked={at(110, 100)} />)
+  expect(settling()).toBe('false')
+  r.rerender(<Harness tracked={at(400, 100)} />)
+  expect(settling()).toBe('true')
+  act(() => void vi.advanceTimersByTime(299))
+  expect(settling()).toBe('true')
+  act(() => void vi.advanceTimersByTime(1))
+  expect(settling()).toBe('false')
+  // A second jump while settling starts the wait again.
+  r.rerender(<Harness tracked={at(100, 100)} />)
+  act(() => void vi.advanceTimersByTime(200))
+  r.rerender(<Harness tracked={at(400, 100)} />)
+  act(() => void vi.advanceTimersByTime(200))
+  expect(settling()).toBe('true')
+  act(() => void vi.advanceTimersByTime(100))
+  expect(settling()).toBe('false')
+})

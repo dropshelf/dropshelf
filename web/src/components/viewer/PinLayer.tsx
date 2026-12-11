@@ -1,0 +1,103 @@
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react'
+import { holdAtEdge, jumped, place, type Box, type Side } from './place'
+import type { Tracked } from './usePinBridge'
+
+/** How long Send waits after its container jumped. */
+const SETTLE = 300
+
+type Measured = { frame: Box; stage: Box; size: { width: number; height: number } }
+
+const sameBox = (a: Box, b: Box) => a.left === b.left && a.top === b.top && a.width === b.width && a.height === b.height
+
+/**
+ * PinLayer is the layer over the frame that the box at a spot and the card at a pin are drawn on. It
+ * measures the frame and the stage, places its child from the tracked rectangle, and renders nothing
+ * while there is no rectangle to place from.
+ *
+ * The rectangle is the pin's, in the frame's own viewport, as the pin script reported it. The layer
+ * adds where the frame is in the stage, measured again when either changes size and when anything
+ * scrolls, so a stage that scrolls takes the child along. The child measures itself, and is placed
+ * with the size it has. settling is true for 300 ms after the child jumped more than 24px: what it
+ * holds keeps its Send from taking a press meant for where it was.
+ *
+ * The layer lets presses through to the page; only the child takes them. It says the stage's height
+ * as --stage-h, for the child to limit its own by.
+ */
+export default function PinLayer({ frame, tracked, holdOutOfView, children }: {
+  frame: RefObject<HTMLIFrameElement | null>
+  tracked: Tracked | null
+  /** Keep the child at the frame's edge when its pin is out of view; otherwise render nothing then. */
+  holdOutOfView: boolean
+  children: (at: { side: Side; settling: boolean }) => ReactNode
+}): ReactNode {
+  const root = useRef<HTMLDivElement>(null)
+  const box = useRef<HTMLDivElement>(null)
+  const [measured, setMeasured] = useState<Measured | null>(null)
+  const [settling, setSettling] = useState(false)
+  const last = useRef<{ left: number; top: number } | null>(null)
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+
+  const rect = tracked?.rect ?? null
+  const shown = rect !== null && (tracked!.inView || holdOutOfView)
+
+  // Measured before the first paint, so the child is never seen at the wrong place, and again when
+  // the frame, the stage or the child changes size, and when anything scrolls or the window resizes.
+  useLayoutEffect(() => {
+    if (!shown) return
+    const measure = () => {
+      const r = root.current?.getBoundingClientRect()
+      const f = frame.current?.getBoundingClientRect()
+      const b = box.current?.getBoundingClientRect()
+      if (!r || !f || !b) return
+      const next: Measured = {
+        stage: { left: 0, top: 0, width: r.width, height: r.height },
+        frame: { left: f.left - r.left, top: f.top - r.top, width: f.width, height: f.height },
+        size: { width: b.width, height: b.height },
+      }
+      setMeasured((was) => (was && sameBox(was.stage, next.stage) && sameBox(was.frame, next.frame) && was.size.width === next.size.width && was.size.height === next.size.height ? was : next))
+    }
+    measure()
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure)
+    for (const el of [root.current, frame.current, box.current]) if (el) observer?.observe(el)
+    // Scroll does not bubble, so it is caught on the way down: the stage's scroll is one of them.
+    window.addEventListener('scroll', measure, true)
+    window.addEventListener('resize', measure)
+    return () => {
+      observer?.disconnect()
+      window.removeEventListener('scroll', measure, true)
+      window.removeEventListener('resize', measure)
+    }
+  }, [shown, frame])
+
+  const at = shown && measured ? place(tracked!.inView ? rect : holdAtEdge(rect, measured.frame), measured.frame, measured.stage, measured.size) : null
+  const left = at?.left
+  const top = at?.top
+  useLayoutEffect(() => {
+    if (left === undefined || top === undefined) {
+      last.current = null
+      return
+    }
+    const moved = jumped(last.current, { left, top })
+    last.current = { left, top }
+    if (!moved) return
+    setSettling(true)
+    clearTimeout(timer.current)
+    timer.current = setTimeout(() => setSettling(false), SETTLE)
+  }, [left, top])
+  useEffect(() => () => clearTimeout(timer.current), [])
+
+  if (!shown) return null
+  return (
+    <div ref={root} data-pin-layer="" className="absolute inset-0" style={{ '--stage-h': measured ? `${measured.stage.height}px` : undefined } as CSSProperties}>
+      <div
+        ref={box}
+        data-side={at?.side ?? 'below-right'}
+        className="pointer-events-auto absolute"
+        // Until it is measured it is laid out, to be measured, and not seen.
+        style={at ? { left: at.left, top: at.top } : { left: 0, top: 0, visibility: 'hidden' }}
+      >
+        {children({ side: at?.side ?? 'below-right', settling })}
+      </div>
+    </div>
+  )
+}

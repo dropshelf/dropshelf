@@ -1,5 +1,5 @@
 import { ExternalLink } from 'lucide-react'
-import { useState, type RefObject } from 'react'
+import { useState, type ReactNode, type RefObject } from 'react'
 import type { Drop, Version } from '../../api/types'
 import { cn } from '../ui/cn'
 import Badge from '../ui/Badge'
@@ -29,8 +29,11 @@ const widths: Record<Width, string> = { desktop: 'w-full', tablet: 'w-[768px] ma
  * script inside it and starts its handshake on every load. The toolbar floats over the frame's lower
  * edge with Pin a comment and the widths; while a spot is being picked it says how to pick and how
  * to stop (design 2026-10-24 section 16). A drop with no frame has no toolbar.
+ *
+ * layer is drawn over the whole stage, after the frame in the document: what the viewer shows beside
+ * a pin on the page. It lets presses through; what is in it takes its own.
  */
-export default function Stage({ drop, width, onWidth, preview, onBackToLive, reload = 0, frameRef, onFrameLoad, pin, at, dataOn = false, onDataChanged = () => {} }: {
+export default function Stage({ drop, width, onWidth, preview, onBackToLive, reload = 0, frameRef, onFrameLoad, pin, at, layer, dataOn = false, onDataChanged = () => {} }: {
   /** dataOn says the instance has connectors, so the toolbar may list the servers the drop's data comes from. */
   dataOn?: boolean
   /** onDataChanged loads the page again, once something in the Data item changed what it loads. */
@@ -48,6 +51,8 @@ export default function Stage({ drop, width, onWidth, preview, onBackToLive, rel
   pin: ToolbarPin
   /** at is a page of the live drop to show instead of its front page, and a count that reloads it when asked again. */
   at?: { path: string; n: number }
+  /** layer is what the viewer draws over the stage, beside a pin. */
+  layer?: ReactNode
 }) {
   const [loaded, setLoaded] = useState(false)
   const url = stageUrl(drop, preview, at)
@@ -114,6 +119,11 @@ export default function Stage({ drop, width, onWidth, preview, onBackToLive, rel
             )}
           </div>
         </div>
+        {frame && layer && (
+          <div data-stage-layer="" className="pointer-events-none absolute inset-0 z-10">
+            {layer}
+          </div>
+        )}
       </div>
     </div>
   )
