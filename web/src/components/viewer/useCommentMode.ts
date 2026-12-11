@@ -52,7 +52,7 @@ const isWide = () => typeof window === 'undefined' || typeof window.matchMedia !
 /**
  * useCommentMode is how a pinned comment is placed (design 2026-10-24 section 16): the pin icon in the
  * comment box picks a spot on the website, a pick ends picking and attaches the spot, and the comment
- * is written and posted in the comment box like any other. It owns the bridge to the pin script, the
+ * is written in a box beside the spot, or in the panel's comment box, which hold the same draft. It owns the bridge to the pin script, the
  * two states (picking, a spot attached), and the pages a pin chip moves the frame to.
  *
  * Picking exists while the live version shows and the pin script has answered. Moving to another

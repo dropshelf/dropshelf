@@ -54,3 +54,20 @@ test('clear after a post leaves a draft that has changed since it was sent', () 
   expect(r.result.current.body).toBe('')
   expect(r.result.current.changeRequest).toBe(false)
 })
+
+test('a post that lands after more was typed takes the posted words away and keeps the rest', () => {
+  const { result } = renderHook(() => useCommentDraft('lunch'))
+  act(() => {
+    result.current.setBody('Make March blue')
+    result.current.setChangeRequest(true)
+  })
+  act(() => result.current.setBody('Make March blue and April green'))
+  act(() => result.current.clear('Make March blue'))
+  expect(result.current.body).toBe('and April green')
+  // The toggle went with the comment that was posted.
+  expect(result.current.changeRequest).toBe(false)
+  // Words that no longer start with what was posted are left whole.
+  act(() => result.current.setBody('Something else'))
+  act(() => result.current.clear('Make March blue'))
+  expect(result.current.body).toBe('Something else')
+})

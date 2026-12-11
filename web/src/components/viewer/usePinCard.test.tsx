@@ -56,7 +56,7 @@ test('opens after 80 ms on a pin and not before', () => {
   c.wait(1)
   expect(c.id).toBe('C1')
   expect(c.api.held).toBe(false)
-  expect(c.api.focusReply).toBe(false)
+  expect(c.api.focusReply).toBe(0)
 })
 
 test('a pointer that leaves within 80 ms opens nothing', () => {
@@ -268,10 +268,14 @@ test('focus that went with its element does not hold the card', () => {
 test('a keyboard click sets focusReply, a mouse click does not', () => {
   const c = card()
   c.click('C1', false)
-  expect(c.api.focusReply).toBe(false)
+  expect(c.api.focusReply).toBe(0)
   c.click('C1', true)
-  expect(c.api.focusReply).toBe(true)
+  const first = c.api.focusReply
+  expect(first).toBeGreaterThan(0)
   expect(c.api.held).toBe(true)
+  // Pressed again from the keyboard, it asks again: the focus may have gone back to the page since.
+  c.click('C1', true)
+  expect(c.api.focusReply).toBeGreaterThan(first)
 })
 
 test('close with refocus calls refocus with the id', () => {

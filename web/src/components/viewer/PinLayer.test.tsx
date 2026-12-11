@@ -70,7 +70,8 @@ test('renders nothing when the pin is out of view, unless told to hold', () => {
 test('follows a new rectangle', () => {
   const r = render(<Harness tracked={at(100, 100)} />)
   r.rerender(<Harness tracked={at(900, 600)} />)
-  expect(where()).toEqual({ left: `${16 + 900 - 8 - 360}px`, top: `${16 + 600 + 26 - 200}px`, side: 'above-left' })
+  // Rising from a pin this low it would end in the toolbar's band, so it is held above the band.
+  expect(where()).toEqual({ left: `${16 + 900 - 8 - 360}px`, top: `${700 - 80 - 200}px`, side: 'above-left' })
 })
 
 test("adds the scroll of the frame's container", () => {
@@ -165,4 +166,12 @@ test('coming back after its pin was gone is settling again', () => {
   expect(screen.getByTestId('child').dataset.settling).toBe('true')
   act(() => void vi.advanceTimersByTime(300))
   expect(screen.getByTestId('child').dataset.settling).toBe('false')
+})
+
+// The toolbar floats over the bottom of the stage, above the layer. What the layer holds ends above
+// it, so its Send is never under the toolbar.
+test('the child ends above the band the toolbar floats in', () => {
+  render(<Harness tracked={at(400, 470)} />)
+  const top = parseFloat(where().top!)
+  expect(top + 200).toBeLessThanOrEqual(700 - 80)
 })

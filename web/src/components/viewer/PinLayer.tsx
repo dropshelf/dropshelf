@@ -25,6 +25,9 @@ const sameBox = (a: Box, b: Box) => a.left === b.left && a.top === b.top && a.wi
  * The layer lets presses through to the page; only the child takes them. It says the stage's height
  * as --stage-h, for the child to limit its own by.
  */
+/** The toolbar's band at the bottom of the stage: 28px under it, its 44px, and 8px of air. */
+const TOOLBAR = 80
+
 export default function PinLayer({ frame, tracked, holdOutOfView, children }: {
   frame: RefObject<HTMLIFrameElement | null>
   tracked: Tracked | null
@@ -56,7 +59,8 @@ export default function PinLayer({ frame, tracked, holdOutOfView, children }: {
       const b = box.current?.getBoundingClientRect()
       if (!r || !f || !b) return
       const next: Measured = {
-        stage: { left: 0, top: 0, width: r.width, height: r.height },
+        // The stage less the band at its bottom where the toolbar floats above the layer.
+        stage: { left: 0, top: 0, width: r.width, height: Math.max(0, r.height - TOOLBAR) },
         frame: { left: f.left - r.left, top: f.top - r.top, width: f.width, height: f.height },
         size: { width: b.width, height: b.height },
       }
@@ -100,7 +104,7 @@ export default function PinLayer({ frame, tracked, holdOutOfView, children }: {
 
   if (!shown) return null
   return (
-    <div ref={root} data-pin-layer="" className="absolute inset-0" style={{ '--stage-h': measured ? `${measured.stage.height}px` : undefined } as CSSProperties}>
+    <div ref={root} data-pin-layer="" className="absolute inset-0" style={{ '--stage-h': measured ? `${measured.stage.height + TOOLBAR}px` : undefined } as CSSProperties}>
       <div
         ref={box}
         data-side={at?.side ?? 'below-right'}

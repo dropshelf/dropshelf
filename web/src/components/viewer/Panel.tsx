@@ -67,7 +67,7 @@ export default function Panel({
   /** ring is the comment whose pin was clicked on the page: marked and brought into view, the focus left alone. */
   ring?: { id: string; key: number }
   /** onHover hears which comment in the thread is pointed at, for its pin on the page. */
-  onHover?: (id: string | null) => void
+  onHover?: (id: string, on: boolean) => void
   /** draft is the comment being written, which the viewer holds so the box on the page shares it. */
   draft: CommentDraft
 }) {

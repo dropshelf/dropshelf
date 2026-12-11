@@ -14,13 +14,14 @@ export type PinCardApi = {
   id: string | null
   held: boolean
   /** Put the focus in the reply box: the pin was pressed from the keyboard. */
-  focusReply: boolean
+  /** Not 0 when the pin was pressed from the keyboard, and a new number each time it is: the focus goes into the reply box. */
+  focusReply: number
   /** For the card's root: the pointer and the focus being in the card keep it open. */
   cardProps: { onPointerEnter: () => void; onPointerLeave: () => void; onFocus: () => void; onBlur: (e: FocusEvent) => void }
   close: (opts?: { refocus?: boolean }) => void
 }
 
-type Card = { id: string; held: boolean; focusReply: boolean }
+type Card = { id: string; held: boolean; focusReply: number }
 
 /**
  * usePinCard decides which pin's comment is shown beside it. A card opens when the pointer has rested
@@ -61,6 +62,8 @@ export function usePinCard({ enabled, hovered, hasText, onPage, onClicked, onPre
   const over = useRef(false)
   // Whether the focus has been in the card since it opened: what makes its reply's text keep it.
   const used = useRef(false)
+  // How many times a pin has been pressed from the keyboard.
+  const asked = useRef(0)
   const openTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const closeTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   // The marker the focus was handed back to: its focus, which the frame reports as a hover within a
@@ -114,7 +117,7 @@ export function usePinCard({ enabled, hovered, hasText, onPage, onClicked, onPre
       clearTimeout(closeTimer.current)
       over.current = false
       used.current = false
-      setCard({ id: hovered, held: false, focusReply: false })
+      setCard({ id: hovered, held: false, focusReply: 0 })
     }, OPEN_AFTER)
   }, [hovered, enabled, closeSoon])
 
@@ -138,7 +141,8 @@ export function usePinCard({ enabled, hovered, hasText, onPage, onClicked, onPre
         over.current = false
         used.current = false
       }
-      setCard({ id, held: true, focusReply: key })
+      if (key) asked.current += 1
+      setCard({ id, held: true, focusReply: key ? asked.current : 0 })
     })
     // A press on the website, outside every marker.
     onPress(() => {
@@ -204,5 +208,5 @@ export function usePinCard({ enabled, hovered, hasText, onPage, onClicked, onPre
   )
 
   const shown = card && enabled && onPage(card.id) ? card : null
-  return { id: shown?.id ?? null, held: shown?.held ?? false, focusReply: shown?.focusReply ?? false, cardProps: { onPointerEnter, onPointerLeave, onFocus, onBlur }, close }
+  return { id: shown?.id ?? null, held: shown?.held ?? false, focusReply: shown?.focusReply ?? 0, cardProps: { onPointerEnter, onPointerLeave, onFocus, onBlur }, close }
 }

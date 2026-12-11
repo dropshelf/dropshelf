@@ -1759,6 +1759,22 @@ describe('a comment in the sidebar points at its pin', () => {
     expect(bridge.highlights[bridge.highlights.length - 1]).toBe('C1')
   })
 
+  test('the pointer leaving one comment leaves the pin of the comment that has the focus standing out', async () => {
+    const other = pinned({ id: 'C2', number: 2, body: 'And April green', anchor: { ...march, selector: '#april', text: 'April' } })
+    server({ comments: [pinned(), other] })
+    mount()
+    const d = await dialog()
+    const first = await li(d)
+    const second = within(d).getByText('And April green').closest('li')!
+    await waitFor(() => expect(bridge.pins[bridge.pins.length - 1]?.map((p) => p.id).sort()).toEqual(['C1', 'C2']))
+    act(() => within(second).getByRole('button', { name: 'Reply to Zed' }).focus())
+    expect(bridge.highlights[bridge.highlights.length - 1]).toBe('C2')
+    await userEvent.hover(first)
+    expect(bridge.highlights[bridge.highlights.length - 1]).toBe('C1')
+    act(() => void first.dispatchEvent(new MouseEvent('pointerleave')))
+    expect(bridge.highlights[bridge.highlights.length - 1]).toBe('C2')
+  })
+
   test('the panel closing while a comment is pointed at lets go of its pin', async () => {
     server({ comments: [pinned()] })
     mount()

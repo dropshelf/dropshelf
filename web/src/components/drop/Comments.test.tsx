@@ -847,7 +847,8 @@ test('what is typed while a post is sending is kept when it lands', async () => 
   await userEvent.type(box, ', and a second thought')
   await act(async () => release())
   await screen.findByText('First')
-  expect(got.draft!.body).toBe('First, and a second thought')
+  // The posted words are gone, so they are not posted twice; what was added since is kept.
+  await waitFor(() => expect(got.draft!.body).toBe(', and a second thought'))
 })
 
 test('a reply being typed is kept when the thread is put away without the box being closed', async () => {

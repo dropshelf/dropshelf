@@ -42,7 +42,16 @@ export function useCommentDraft(slug: string): CommentDraft {
   const [sending, setSending] = useState(false)
   const clear = useCallback(
     (sent?: string) => {
-      if (sent !== undefined && now.current.trim() !== sent) return
+      const text = now.current.trim()
+      if (sent !== undefined && text !== sent) {
+        // More was typed while the post was on its way: the posted words go, with the toggle that
+        // went with them, and the rest stays. Words that no longer start with them are left whole.
+        if (sent !== '' && text.startsWith(sent)) {
+          setBody(text.slice(sent.length).trimStart())
+          setChangeRequest(false)
+        }
+        return
+      }
       setBody('')
       setChangeRequest(false)
       setPicked([])

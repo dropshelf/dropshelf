@@ -1,4 +1,4 @@
-import { PanelRightOpen } from 'lucide-react'
+import { ArrowUpRight } from 'lucide-react'
 import { useEffect, useLayoutEffect, useRef, useState, type FocusEvent as ReactFocusEvent, type ReactNode } from 'react'
 import { useInstance, useMarkNotificationsRead, useUnreadComments } from '../../api/queries'
 import type { Comment, Drop, User } from '../../api/types'
@@ -31,7 +31,7 @@ export default function PinCard({ comment: c, drop, me, draft, focusReply, settl
   drop: Drop
   me: User
   draft: CommentDraft
-  focusReply: boolean
+  focusReply: number
   settling: boolean
   rootProps: PinCardApi['cardProps']
   onClose: (opts?: { refocus?: boolean }) => void
@@ -69,8 +69,10 @@ export default function PinCard({ comment: c, drop, me, draft, focusReply, settl
 
   // The pointer and the focus coming into the card and leaving it, heard on the card as a whole.
   const heard = useRef(rootProps)
+  const still = useRef(!settling)
   useLayoutEffect(() => {
     heard.current = rootProps
+    still.current = !settling
   })
   useEffect(() => {
     const el = root.current
@@ -79,7 +81,9 @@ export default function PinCard({ comment: c, drop, me, draft, focusReply, settl
     const leave = () => heard.current.onPointerLeave()
     const focusIn = () => heard.current.onFocus()
     const acted = () => setEntered(true)
-    el.addEventListener('pointermove', acted)
+    // Not while the card has just moved: then it may be the card that moved, under a pointer at rest.
+    const moved = () => still.current && setEntered(true)
+    el.addEventListener('pointermove', moved)
     el.addEventListener('pointerdown', acted)
     el.addEventListener('keydown', acted)
     const focusOut = (e: FocusEvent) => heard.current.onBlur(e as unknown as ReactFocusEvent)
@@ -88,7 +92,7 @@ export default function PinCard({ comment: c, drop, me, draft, focusReply, settl
     el.addEventListener('focusin', focusIn)
     el.addEventListener('focusout', focusOut)
     return () => {
-      el.removeEventListener('pointermove', acted)
+      el.removeEventListener('pointermove', moved)
       el.removeEventListener('pointerdown', acted)
       el.removeEventListener('keydown', acted)
       el.removeEventListener('pointerenter', enter)
@@ -126,7 +130,7 @@ export default function PinCard({ comment: c, drop, me, draft, focusReply, settl
             )}
             <Tooltip label="Show in comments">
               <button type="button" aria-label="Show in comments" onClick={onShow} className="grid size-7 shrink-0 place-items-center rounded-sm text-text-muted hover:bg-hover hover:text-text focus-ring [&_svg]:size-[15px]">
-                <PanelRightOpen aria-hidden="true" />
+                <ArrowUpRight aria-hidden="true" />
               </button>
             </Tooltip>
           </div>

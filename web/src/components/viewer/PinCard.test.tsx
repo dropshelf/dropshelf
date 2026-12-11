@@ -65,14 +65,14 @@ function server(opts: { unread?: boolean } = {}) {
 }
 
 const rootProps = () => ({ onPointerEnter: vi.fn(), onPointerLeave: vi.fn(), onFocus: vi.fn(), onBlur: vi.fn() })
-function Harness({ c, focusReply = false, settling = false, onClose, onShow, onDraft, props }: { c: Comment; focusReply?: boolean; settling?: boolean; onClose: () => void; onShow: () => void; onDraft: (d: CommentDraft) => void; props: ReturnType<typeof rootProps> }) {
+function Harness({ c, focusReply = 0, settling = false, onClose, onShow, onDraft, props }: { c: Comment; focusReply?: number; settling?: boolean; onClose: () => void; onShow: () => void; onDraft: (d: CommentDraft) => void; props: ReturnType<typeof rootProps> }) {
   const draft = useCommentDraft('lunch')
   useEffect(() => {
     onDraft(draft)
   })
   return <PinCard comment={c} drop={drop} me={arman} draft={draft} focusReply={focusReply} settling={settling} rootProps={props} onClose={onClose} onShow={onShow} />
 }
-function mount(c: Comment = comment, opts: { focusReply?: boolean; settling?: boolean } = {}) {
+function mount(c: Comment = comment, opts: { focusReply?: number; settling?: boolean } = {}) {
   const got: { draft: CommentDraft | null } = { draft: null }
   const onClose = vi.fn()
   const onShow = vi.fn()
@@ -158,7 +158,7 @@ test("a reply typed and left is in the draft, and a draft from the sidebar's rep
     useEffect(() => {
       got.draft = draft
     })
-    return draft.replies.C3 === undefined ? <button onClick={() => draft.setReply('C3', 'From the sidebar')}>Seed</button> : <PinCard comment={comment} drop={drop} me={arman} draft={draft} focusReply={false} settling={false} rootProps={rootProps()} onClose={() => {}} onShow={() => {}} />
+    return draft.replies.C3 === undefined ? <button onClick={() => draft.setReply('C3', 'From the sidebar')}>Seed</button> : <PinCard comment={comment} drop={drop} me={arman} draft={draft} focusReply={0} settling={false} rootProps={rootProps()} onClose={() => {}} onShow={() => {}} />
   }
   renderApp(<Seeded />)
   await userEvent.click(screen.getByRole('button', { name: 'Seed' }))
@@ -186,12 +186,12 @@ test('Esc closes with refocus, after the mentions list has had it', async () => 
 
 test('focusReply puts the focus in the reply box, when it opens and when it is asked for later', () => {
   server()
-  const first = mount(comment, { focusReply: true })
+  const first = mount(comment, { focusReply: 1 })
   expect(first.field()).toHaveFocus()
   first.r.unmount()
   const later = mount()
   expect(later.field()).not.toHaveFocus()
-  later.r.rerender(<Harness c={comment} focusReply onClose={() => {}} onShow={() => {}} onDraft={() => {}} props={rootProps()} />)
+  later.r.rerender(<Harness c={comment} focusReply={1} onClose={() => {}} onShow={() => {}} onDraft={() => {}} props={rootProps()} />)
   expect(later.field()).toHaveFocus()
 })
 
@@ -245,7 +245,7 @@ test('a key pressed in the card marks its notifications read too', async () => {
 // reply box, and that alone, with nothing done by the reader, marks nothing read.
 test('the focus put in the reply box as the card opens marks nothing read', async () => {
   const { read } = server({ unread: true })
-  const { field } = mount(comment, { focusReply: true })
+  const { field } = mount(comment, { focusReply: 1 })
   expect(field()).toHaveFocus()
   await new Promise((r) => setTimeout(r, 120))
   expect(read).toEqual([])
@@ -302,4 +302,34 @@ test('the reply box is one line until it is clicked into, and stays open while i
   await userEvent.clear(field())
   act(() => field().blur())
   expect(frame()).toHaveAttribute('data-expanded', 'false')
+})
+
+test('asked a second time, the focus goes into the reply box again', () => {
+  server()
+  const { field, r } = mount(comment, { focusReply: 1 })
+  expect(field()).toHaveFocus()
+  act(() => field().blur())
+  expect(field()).not.toHaveFocus()
+  r.rerender(<Harness c={comment} focusReply={2} onClose={() => {}} onShow={() => {}} onDraft={() => {}} props={rootProps()} />)
+  expect(field()).toHaveFocus()
+})
+
+test('a reply written meanwhile in the thread shows in the card, so the card never sends older words', async () => {
+  server()
+  const { field, draft } = mount()
+  await userEvent.type(field(), 'First')
+  act(() => draft().setReply('C3', 'First, then more from the thread'))
+  expect(field()).toHaveValue('First, then more from the thread')
+})
+
+// While the card has just moved, the pointer moving in it may be the card moving under the pointer.
+test('the pointer moving in a card that is settling marks nothing read', async () => {
+  const { read } = server({ unread: true })
+  const { card } = mount(comment, { settling: true })
+  await new Promise((r) => setTimeout(r, 60))
+  fireEvent.pointerMove(card)
+  await new Promise((r) => setTimeout(r, 60))
+  expect(read).toEqual([])
+  fireEvent.keyDown(within(card).getByRole('textbox'), { key: 'a' })
+  await waitFor(() => expect(read).toEqual([['N1']]))
 })

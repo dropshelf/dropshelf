@@ -59,7 +59,7 @@ function commentOf(hash: string): string | undefined {
  *
  * Comment mode and pins (design 2026-10-24 sections 3.2 to 3.4) live in useCommentMode; the viewer
  * places what it returns and gives Esc to it before the dialog: picking stops first, then an attached
- * spot is dropped, and only then the viewer closes.
+ * spot is dropped, then an open card at a pin closes, and only then the viewer closes.
  */
 export default function Viewer({ slug, order, page, me, instance }: { slug: string; order: string[]; page: PageKey; me: User; instance: Instance }) {
   const navigate = useNavigate()
@@ -129,7 +129,8 @@ export default function Viewer({ slug, order, page, me, instance }: { slug: stri
     },
     [order, slug, navigate, page],
   )
-  // A pin clicked on the website highlights its comment, the way a notification does.
+  // Opens the panel at a comment and highlights it, the way a notification does: for a pin tapped
+  // under 760px, and for Show in comments on a pin's card.
   const openComment = useCallback(
     (id: string) => {
       setPanel(true)
@@ -137,7 +138,8 @@ export default function Viewer({ slug, order, page, me, instance }: { slug: stri
     },
     [setPanel, navigate, slug, page],
   )
-  // A spot picked on the website opens the panel on Comments, so the comment box is there to write in.
+  // Opens the panel on Comments, so its comment box is there to write in: under 760px after a pick,
+  // and when a spot went with its page and left words behind.
   const openPanel = useCallback(() => {
     setPanel(true)
     setTab('comments')
@@ -195,7 +197,11 @@ export default function Viewer({ slug, order, page, me, instance }: { slug: stri
   useEffect(() => closeCard(), [framePage, closeCard])
   const cardComment = cardId ? thread.byId(cardId) : undefined
   // The comment pointed at in the thread makes its pin stand out, when that pin is on the page now.
-  const [pointed, setPointed] = useState<string | null>(null)
+  // Several can be pointed at at once, one by the pointer and one by the focus: the latest shows,
+  // and when it is left the one before it shows again.
+  const [pointing, setPointing] = useState<string[]>([])
+  const onCommentHover = useCallback((id: string, on: boolean) => setPointing((was) => [...was.filter((p) => p !== id), ...(on ? [id] : [])]), [])
+  const pointed = pointing.length ? pointing[pointing.length - 1] : null
   const { highlight, canPin } = comments
   const pointedPin = canPin && pointed !== null && thread.onPage(pointed) ? pointed : null
   useEffect(() => {
@@ -463,7 +469,7 @@ export default function Viewer({ slug, order, page, me, instance }: { slug: stri
                       boxPin={comments.boxPin}
                       thread={thread}
                       ring={ring && card.id === ring.id ? ring : undefined}
-                      onHover={setPointed}
+                      onHover={onCommentHover}
                       draft={draft}
                       onDeleted={close}
                       onRenamed={(next) => void navigate(`/drops/${encodeURIComponent(next)}#settings`, { state: { page }, replace: true })}

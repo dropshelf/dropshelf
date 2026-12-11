@@ -78,8 +78,8 @@ export default function Comments({ drop, me, thread, draft, ring, onHover, focus
   draft: CommentDraft
   /** The comment whose pin was clicked on the page: marked and scrolled to, without taking the focus. */
   ring?: { id: string; key: number }
-  /** Hears which comment the pointer or the focus is on, and null when it is on none, or the thread goes. */
-  onHover?: (id: string | null) => void
+  /** Hears the pointer or the focus coming onto a comment and leaving it, the thread going away included. */
+  onHover?: (id: string, on: boolean) => void
   focusBox?: boolean
   highlight?: string
   /** highlightKey changes each time highlight is asked for, so the same comment can be brought back into view. */
@@ -281,7 +281,7 @@ export default function Comments({ drop, me, thread, draft, ring, onHover, focus
             highlight={c.id === highlight}
             highlightKey={highlightKey}
             ringed={ring?.id === c.id ? ring.key : undefined}
-            onHover={onHover && ((on) => onHover(on ? c.id : null))}
+            onHover={onHover && ((on) => onHover(c.id, on))}
             pin={pinOf(c)}
             onOpenChange={(on) => openChanged(c.id, on)}
             onReply={() => setReplyTo(c.id)}
@@ -353,6 +353,13 @@ export function ReplyBox({ slug, parent, who, max, draft, onClose, onChange, aut
   const [focused, setFocused] = useState(false)
   // A reply left by clicking away comes back when Reply is pressed again.
   const [body, setBodyState] = useState(draft)
+  // The draft is written from here as it is typed. Changed from elsewhere, by the other box for the
+  // same comment, it is shown here too, so this box never sends older words.
+  const [seen, setSeen] = useState(draft)
+  if (draft !== seen) {
+    setSeen(draft)
+    if (draft !== body) setBodyState(draft)
+  }
   const setBody = (v: string) => {
     setBodyState(v)
     onChange?.(v)
