@@ -137,7 +137,7 @@
       background:none;color:#fff;font:600 12px/22px ui-monospace,SFMono-Regular,Menlo,monospace;text-align:center;
       appearance:none;-webkit-appearance:none;outline:none;pointer-events:auto;cursor:pointer;box-sizing:border-box;
       user-select:none;-webkit-user-select:none;-webkit-tap-highlight-color:transparent;touch-action:manipulation}
-    .pin:focus-visible{outline:2px solid #5EEAD4;outline-offset:3px}
+    .pin:focus-visible{outline:2px solid #0D9488;outline-offset:5px}
     .g{display:block;width:26px;height:26px;border-radius:inherit;background:#115E59;border:2px solid #fff;
       box-shadow:0 2px 6px rgba(15,23,42,.35);box-sizing:border-box;transform-origin:0 0;
       transition:transform .2s cubic-bezier(.2,.8,.2,1)}
@@ -175,16 +175,59 @@
   let highlighted = null
   let tapped = null
   let tapTimer = 0
-  let pressedAt = -1e9 // when a pointer last went down on a marker: the focus that follows is not the keyboard's
+  let refocusing = false // the dashboard is handing the focus back to a marker
   let told // the id last sent as od:hover
+  let telling = false
   const emphasised = (id) => id === over || id === focused || id === highlighted || id === tapped
+  // The focus leaves one marker before it reaches the next, and the pointer likewise, so the
+  // dashboard is told once both have happened: it never hears "none" between two markers.
+  const tell = () => {
+    telling = false
+    const now = over ?? focused
+    if (now === told || (told === undefined && now === null)) return
+    told = now
+    post({ type: 'od:hover', id: now })
+  }
   const mark = () => {
     for (const [id, d] of divs) d.classList.toggle('emph', emphasised(id))
-    const now = over ?? focused
-    if (now !== told && !(told === undefined && now === null)) {
-      told = now
-      post({ type: 'od:hover', id: now })
+    if (telling) return
+    telling = true
+    setTimeout(tell, 0)
+  }
+
+  // ---- where a marker is (the dashboard draws beside it) ----
+  // The dashboard may track one marker, or the draft pin as 'draft'. It is told the marker's box in
+  // this frame's viewport, and whether any of it is in view, once and then whenever either changes;
+  // a marker that is not drawn has no box. Growing when emphasised does not change the box.
+  let tracked = null
+  let lastRect = ''
+  const round = (v) => Math.round(v * 100) / 100
+  const report = () => {
+    if (tracked === null) return
+    const d = tracked === 'draft' ? (draft.style.display === 'block' ? draft : null) : divs.get(tracked)
+    let rect = null
+    let inView = false
+    if (d) {
+      const r = d.getBoundingClientRect()
+      rect = { left: round(r.left), top: round(r.top), width: round(r.width), height: round(r.height) }
+      inView = r.right > 0 && r.bottom > 0 && r.left < innerWidth && r.top < innerHeight
     }
+    const s = JSON.stringify([tracked, rect, inView])
+    if (s === lastRect) return
+    lastRect = s
+    post({ type: 'od:rect', id: tracked, rect, inView })
+  }
+  const track = (id) => {
+    tracked = id
+    lastRect = ''
+    report()
+  }
+  // After the pins change: a tracked marker that is no longer among them is reported gone, once, and
+  // tracked no more.
+  const dropTracked = () => {
+    if (tracked === null || tracked === 'draft' || pins.some((p) => p.id === tracked)) return
+    report()
+    tracked = null
   }
   const moving = [] // markers on fixed or sticky elements, refreshed every animation frame
 
@@ -258,8 +301,9 @@
         d.addEventListener('click', (e) => {
           e.stopPropagation()
           // A tap has no pointer resting on the marker, so it gets the emphasis once, for as long
-          // as the marker takes to grow.
-          if (over !== p.id) {
+          // as the marker takes to grow. A click from the keyboard has no detail, and its marker
+          // has the focus.
+          if (e.detail > 0 && over !== p.id) {
             tapped = p.id
             clearTimeout(tapTimer)
             tapTimer = setTimeout(() => {
@@ -268,7 +312,7 @@
             }, 400)
             mark()
           }
-          post({ type: 'od:clicked', id: p.id })
+          post({ type: 'od:clicked', id: p.id, key: e.detail === 0 })
         })
         d.addEventListener('pointerenter', (e) => {
           if (e.pointerType === 'touch') return
@@ -279,12 +323,9 @@
           if (over === p.id) over = null
           mark()
         })
-        d.addEventListener('pointerdown', () => {
-          pressedAt = performance.now()
-        })
         d.addEventListener('focus', () => {
-          // A touch's focus arrives with its click, well after the finger went down.
-          if (performance.now() - pressedAt < 1000) return
+          // Only the keyboard's focus counts, which the browser tells apart from a press's.
+          if (!refocusing && !d.matches(':focus-visible')) return
           focused = p.id
           mark()
         })
@@ -346,6 +387,7 @@
       lastLocated = s
       post({ type: 'od:located', results })
     }
+    report()
     if (moving.length) follow()
   }
 
@@ -377,6 +419,7 @@
         d.style.left = r.left + dx(r) + 'px'
         d.style.top = r.top + dy(r) + 'px'
       }
+      report()
       requestAnimationFrame(step)
     }
     requestAnimationFrame(step)
@@ -397,6 +440,13 @@
     if (e.target !== document) move()
   }, true)
   for (const type of ['load', 'transitionend', 'animationend']) addEventListener(type, move, true)
+  // The page's own scroll moves no marker in the document, but it does move the tracked one in the viewport.
+  addEventListener('scroll', report, true)
+  // A press on the page, outside anything of ours, puts away what the dashboard has open beside the
+  // tracked marker. It is said only while something is tracked, and says nothing of where.
+  addEventListener('pointerdown', (e) => {
+    if (tracked !== null && !e.composedPath().includes(host)) post({ type: 'od:press' })
+  }, true)
   if (document.fonts) document.fonts.ready.then(move)
 
   // ---- picking a spot: a catcher over the page takes every pointer event (sections 3.2 and 16) ----
@@ -488,6 +538,8 @@
     showCaret(null)
     catcher.style.display = on ? 'block' : 'none'
     recompute()
+    // The draft pin is gone, which recompute has just reported.
+    if (tracked === 'draft') tracked = null
   }
 
   // ---- keys the dashboard cannot hear while focus is in here ----
@@ -534,6 +586,7 @@
     pins = []
     matched.clear()
     recompute()
+    dropTracked()
     post({ type: 'od:navigated', path: k })
   }
   for (const m of ['pushState', 'replaceState']) {
@@ -568,6 +621,17 @@
       matched.clear()
       lastLocated = ''
       recompute()
+      dropTracked()
+    } else if (m.type === 'od:track') {
+      track(typeof m.id === 'string' && (m.id === 'draft' || pins.some((p) => p.id === m.id)) ? m.id : null)
+    } else if (m.type === 'od:refocus') {
+      // The dashboard hands the focus back, say after Esc in what it drew beside the marker.
+      const d = typeof m.id === 'string' ? divs.get(m.id) : null
+      if (d) {
+        refocusing = true
+        d.focus({ preventScroll: true })
+        refocusing = false
+      }
     } else if (m.type === 'od:highlight') {
       // Emphasis only: unlike od:focus it never scrolls the page.
       highlighted = typeof m.id === 'string' ? m.id : null
