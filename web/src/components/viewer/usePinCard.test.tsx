@@ -165,10 +165,26 @@ test('a press elsewhere on the dashboard closes a held card, and one inside the 
   inside.remove()
 })
 
-test('text in the reply draft keeps it open', () => {
+/** A card on the page with a field in it, as the hook finds the focus: by where it really is. */
+function onPage() {
+  const root = document.createElement('div')
+  root.setAttribute('data-pin-card', '')
+  const field = root.appendChild(document.createElement('textarea'))
+  const outside = document.body.appendChild(document.createElement('button'))
+  document.body.appendChild(root)
+  return { root, field, outside, remove: () => (root.remove(), outside.remove()) }
+}
+
+test('text in the reply draft keeps open a card the reader has been in', () => {
   const c = card({ text: ['C1'] })
+  const el = onPage()
   c.hover('C1')
   c.wait(150)
+  // The reader comes into the card and leaves it again.
+  el.field.focus()
+  act(() => c.api.cardProps.onFocus())
+  el.outside.focus()
+  act(() => c.api.cardProps.onBlur(blurTo(el.outside, el.root)))
   c.hover(null)
   c.wait(5000)
   expect(c.id).toBe('C1')
@@ -181,24 +197,72 @@ test('text in the reply draft keeps it open', () => {
   c.set({ text: [] })
   c.wait(250)
   expect(c.id).toBeNull()
+  el.remove()
+})
+
+test('a card the pointer opened in passing closes though a reply was left for its comment earlier', () => {
+  const c = card({ text: ['C1'] })
+  c.hover('C1')
+  c.wait(150)
+  expect(c.id).toBe('C1')
+  c.hover(null)
+  c.wait(250)
+  expect(c.id).toBeNull()
+  // And it does not stand in the way of another pin's card.
+  c.hover('C1')
+  c.wait(150)
+  c.hover('C2')
+  c.wait(150)
+  expect(c.id).toBe('C2')
+})
+
+test('a press on the page closes a card that only passing opened, whatever reply was left', () => {
+  const c = card({ text: ['C1'] })
+  c.hover('C1')
+  c.wait(150)
+  c.press()
+  expect(c.id).toBeNull()
 })
 
 test('focus inside keeps it open', () => {
   const c = card()
-  const root = document.createElement('div')
+  const el = onPage()
   c.hover('C1')
   c.wait(150)
+  el.field.focus()
   act(() => c.api.cardProps.onFocus())
   c.hover(null)
   c.wait(5000)
   expect(c.id).toBe('C1')
   // Focus moving within the card changes nothing; leaving it lets the card close.
-  act(() => c.api.cardProps.onBlur(blurTo(root.appendChild(document.createElement('button')), root)))
+  act(() => c.api.cardProps.onBlur(blurTo(el.root.appendChild(document.createElement('button')), el.root)))
   c.wait(5000)
   expect(c.id).toBe('C1')
-  act(() => c.api.cardProps.onBlur(blurTo(null, root)))
+  el.outside.focus()
+  act(() => c.api.cardProps.onBlur(blurTo(null, el.root)))
   c.wait(250)
   expect(c.id).toBeNull()
+  el.remove()
+})
+
+// A reply sent takes its box, and the focus in it, off the page. No blur is heard for an element
+// that is removed, so the focus is looked for where it is and not remembered.
+test('focus that went with its element does not hold the card', () => {
+  const c = card()
+  const el = onPage()
+  c.hover('C1')
+  c.wait(150)
+  el.field.focus()
+  act(() => c.api.cardProps.onFocus())
+  el.field.remove()
+  c.hover(null)
+  c.wait(250)
+  expect(c.id).toBeNull()
+  // Nor does it stop another pin's card from opening.
+  c.hover('C2')
+  c.wait(150)
+  expect(c.id).toBe('C2')
+  el.remove()
 })
 
 test('a keyboard click sets focusReply, a mouse click does not', () => {

@@ -219,26 +219,55 @@ test('the pointer and the focus in the card are told to whoever holds it', async
   expect(props.onBlur).toHaveBeenCalled()
 })
 
-test("a card marks its comment's notifications read when the pointer enters the card, not when it opens", async () => {
+test("a card marks its comment's notifications read when the reader moves the pointer in it, not when it opens", async () => {
   const { read } = server({ unread: true })
   const { card } = mount()
   await new Promise((r) => setTimeout(r, 60))
   expect(read).toEqual([])
-  fireEvent.pointerEnter(card)
+  fireEvent.pointerMove(card)
   // Only this comment's lines on this drop, once.
   await waitFor(() => expect(read).toEqual([['N1']]))
-  fireEvent.pointerEnter(card)
-  act(() => within(card).getByRole('textbox').focus())
+  fireEvent.pointerMove(card)
+  fireEvent.keyDown(within(card).getByRole('textbox'), { key: 'a' })
   await new Promise((r) => setTimeout(r, 30))
   expect(read).toEqual([['N1']])
 })
 
-test('focus entering the card marks its notifications read too', async () => {
+test('a key pressed in the card marks its notifications read too', async () => {
   const { read } = server({ unread: true })
   const { card } = mount()
   await new Promise((r) => setTimeout(r, 60))
-  act(() => within(card).getByRole('textbox').focus())
+  fireEvent.keyDown(within(card).getByRole('textbox'), { key: 'a' })
   await waitFor(() => expect(read).toEqual([['N1']]))
+})
+
+// A click the page reports can be made up by the page. It may open the card with the focus in the
+// reply box, and that alone, with nothing done by the reader, marks nothing read.
+test('the focus put in the reply box as the card opens marks nothing read', async () => {
+  const { read } = server({ unread: true })
+  const { field } = mount(comment, { focusReply: true })
+  expect(field()).toHaveFocus()
+  await new Promise((r) => setTimeout(r, 120))
+  expect(read).toEqual([])
+  // The unread lines were there to mark: the reader's own key does it.
+  fireEvent.keyDown(field(), { key: 'a' })
+  await waitFor(() => expect(read).toEqual([['N1']]))
+})
+
+test('the reply field says Reply… while it is empty', () => {
+  server()
+  const { field } = mount()
+  expect(field()).toHaveAttribute('placeholder', 'Reply…')
+})
+
+test('after a reply is sent from the card, the focus is in the empty box that takes its place', async () => {
+  const { posts } = server()
+  const { field, card } = mount()
+  await userEvent.type(field(), 'Thanks')
+  await userEvent.click(within(card).getByRole('button', { name: 'Send' }))
+  await waitFor(() => expect(posts).toHaveLength(1))
+  await waitFor(() => expect(field()).toHaveValue(''))
+  await waitFor(() => expect(field()).toHaveFocus())
 })
 
 test('a 4096-byte body and 40 replies scroll inside a card no taller than its max height, with the reply box still in view', () => {

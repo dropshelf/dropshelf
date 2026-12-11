@@ -28,14 +28,20 @@ type Card = { id: string; held: boolean; focusReply: boolean }
  * tap, which also holds it open. One card at a time.
  *
  * A card that is not held stays while the pointer is on its pin or on the card, while the focus is
- * in the card, and while its reply holds text; the pointer has 250 ms to cross from the pin to the
- * card. A held card stays until it is closed, a press lands anywhere else, on the website or on the
- * dashboard, or another pin is clicked; a press does not close a card whose reply holds text. A card
+ * in the card, and, once the reader has been in it, while its reply holds text; the pointer has
+ * 250 ms to cross from the pin to the card. A reply left earlier does not keep a card the pointer
+ * only opened in passing. A held card stays until it is closed, a press lands anywhere else, on the
+ * website or on the dashboard, or another pin is clicked; a press does not close a card whose reply
+ * holds text. A card
  * closes when its comment has no pin on the page any more, and when cards are turned off.
  *
  * close with refocus hands the keyboard's focus back to the marker. The marker then reports that
  * focus as a hover, which does not open the card again.
  */
+// The focus is looked for where it is, not remembered from what was heard: an element removed with
+// the focus in it, as a reply's box is once the reply is sent, is not heard losing it.
+const focused = () => document.activeElement?.closest?.('[data-pin-card]') != null
+
 export function usePinCard({ enabled, hovered, hasText, onPage, onClicked, onPress, refocus }: {
   /** False while picking, while a box at a spot is open, below 760px, or in a preview. */
   enabled: boolean
@@ -53,7 +59,8 @@ export function usePinCard({ enabled, hovered, hasText, onPage, onClicked, onPre
   if (card && (!enabled || !onPage(card.id))) setCard(null)
 
   const over = useRef(false)
-  const focusIn = useRef(false)
+  // Whether the focus has been in the card since it opened: what makes its reply's text keep it.
+  const used = useRef(false)
   const openTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const closeTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   // The marker the focus was handed back to: its focus, which the frame reports as a hover within a
@@ -69,7 +76,7 @@ export function usePinCard({ enabled, hovered, hasText, onPage, onClicked, onPre
     clearTimeout(openTimer.current)
     clearTimeout(closeTimer.current)
     over.current = false
-    focusIn.current = false
+    used.current = false
     setCard(null)
   }, [])
   // Closes in 250 ms unless something holds the card by then.
@@ -77,7 +84,7 @@ export function usePinCard({ enabled, hovered, hasText, onPage, onClicked, onPre
     clearTimeout(closeTimer.current)
     closeTimer.current = setTimeout(() => {
       const { card: c, hovered: h, hasText: text } = latest.current
-      if (!c || c.held || h === c.id || over.current || focusIn.current || text(c.id)) return
+      if (!c || c.held || h === c.id || over.current || focused() || (used.current && text(c.id))) return
       shut()
     }, CROSS_WITHIN)
   }, [shut])
@@ -101,12 +108,12 @@ export function usePinCard({ enabled, hovered, hasText, onPage, onClicked, onPre
       return
     }
     // A card that is held, in use or holding words is not taken away by a hover elsewhere.
-    if (c && (c.held || focusIn.current || text(c.id))) return
+    if (c && (c.held || focused() || (used.current && text(c.id)))) return
     if (!there(hovered)) return
     openTimer.current = setTimeout(() => {
       clearTimeout(closeTimer.current)
       over.current = false
-      focusIn.current = false
+      used.current = false
       setCard({ id: hovered, held: false, focusReply: false })
     }, OPEN_AFTER)
   }, [hovered, enabled, closeSoon])
@@ -126,14 +133,14 @@ export function usePinCard({ enabled, hovered, hasText, onPage, onClicked, onPre
       handedBack.current = null
       if (now.card?.id !== id) {
         over.current = false
-        focusIn.current = false
+        used.current = false
       }
       setCard({ id, held: true, focusReply: key })
     })
     // A press on the website, outside every marker.
     onPress(() => {
       const { card: c, hasText: has } = latest.current
-      if (c && !has(c.id)) shut()
+      if (c && !((c.held || used.current) && has(c.id))) shut()
     })
     return () => {
       onClicked(null)
@@ -182,13 +189,12 @@ export function usePinCard({ enabled, hovered, hasText, onPage, onClicked, onPre
     closeSoon()
   }, [closeSoon])
   const onFocus = useCallback(() => {
-    focusIn.current = true
+    used.current = true
     clearTimeout(closeTimer.current)
   }, [])
   const onBlur = useCallback(
     (e: FocusEvent) => {
       if (e.currentTarget.contains(e.relatedTarget as Node | null)) return
-      focusIn.current = false
       closeSoon()
     },
     [closeSoon],

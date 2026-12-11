@@ -42,11 +42,16 @@ export default function PinCard({ comment: c, drop, me, draft, focusReply, settl
   const max = useInstance().data?.social.maxCommentBytes
   // A posted reply leaves an empty box: the box is made anew, since it keeps its own text while open.
   const [boxKey, setBoxKey] = useState(0)
+  // The focus was in the box that a sent reply took away: the new box takes it.
+  const refocus = useRef(false)
   useEffect(() => {
-    if (focusReply) root.current?.querySelector('textarea')?.focus({ preventScroll: true })
+    if (focusReply || refocus.current) root.current?.querySelector('textarea')?.focus({ preventScroll: true })
+    refocus.current = false
   }, [focusReply, boxKey])
 
-  // The reader's unread lines for this comment on this drop, marked read once they come into the card.
+  // The reader's unread lines for this comment on this drop, marked read once the reader does
+  // something in the card: moves the pointer in it, presses in it, or presses a key. Not the card
+  // opening, and not the focus being put in it, which a click reported by the page can bring about.
   const unread = useUnreadComments().data?.filter((n) => n.drop.slug === drop.slug && n.commentId === c.id)
   const markRead = useMarkNotificationsRead()
   const sent = useRef(new Set<string>())
@@ -70,21 +75,22 @@ export default function PinCard({ comment: c, drop, me, draft, focusReply, settl
   useEffect(() => {
     const el = root.current
     if (!el) return
-    const enter = () => {
-      setEntered(true)
-      heard.current.onPointerEnter()
-    }
+    const enter = () => heard.current.onPointerEnter()
     const leave = () => heard.current.onPointerLeave()
-    const focusIn = () => {
-      setEntered(true)
-      heard.current.onFocus()
-    }
+    const focusIn = () => heard.current.onFocus()
+    const acted = () => setEntered(true)
+    el.addEventListener('pointermove', acted)
+    el.addEventListener('pointerdown', acted)
+    el.addEventListener('keydown', acted)
     const focusOut = (e: FocusEvent) => heard.current.onBlur(e as unknown as ReactFocusEvent)
     el.addEventListener('pointerenter', enter)
     el.addEventListener('pointerleave', leave)
     el.addEventListener('focusin', focusIn)
     el.addEventListener('focusout', focusOut)
     return () => {
+      el.removeEventListener('pointermove', acted)
+      el.removeEventListener('pointerdown', acted)
+      el.removeEventListener('keydown', acted)
       el.removeEventListener('pointerenter', enter)
       el.removeEventListener('pointerleave', leave)
       el.removeEventListener('focusin', focusIn)
@@ -155,13 +161,17 @@ export default function PinCard({ comment: c, drop, me, draft, focusReply, settl
           draft={draft.replies[c.id] ?? ''}
           autoFocus={false}
           submitLabel="Send"
+          placeholder="Reply…"
           settling={settling}
           onChange={(typed) => draft.setReply(c.id, typed)}
           onEscape={() => onClose({ refocus: true })}
           onClose={(left) => {
             draft.setReply(c.id, left)
             // Posted: the box starts over, empty.
-            if (left === '') setBoxKey((k) => k + 1)
+            if (left !== '') return
+            const at = document.activeElement
+            refocus.current = !at || at === document.body || root.current?.contains(at) === true
+            setBoxKey((k) => k + 1)
           }}
         />
       </div>

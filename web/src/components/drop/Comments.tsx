@@ -326,7 +326,7 @@ export default function Comments({ drop, me, thread, draft, ring, onHover, focus
  * The card beside a pin shows this box all the time: there Esc closes the card (onEscape), the button
  * is Send (submitLabel), and it waits while the card has just moved (settling).
  */
-export function ReplyBox({ slug, parent, who, max, draft, onClose, onChange, autoFocus = true, onEscape, settling = false, submitLabel = 'Post reply' }: {
+export function ReplyBox({ slug, parent, who, max, draft, onClose, onChange, autoFocus = true, onEscape, settling = false, submitLabel = 'Post reply', placeholder }: {
   slug: string
   parent: Comment
   who: string
@@ -341,6 +341,7 @@ export function ReplyBox({ slug, parent, who, max, draft, onClose, onChange, aut
   settling?: boolean
   /** The button's name, where the box is not the thread's. */
   submitLabel?: string
+  placeholder?: string
 }) {
   const id = useId()
   const box = useRef<HTMLTextAreaElement>(null)
@@ -441,6 +442,7 @@ export function ReplyBox({ slug, parent, who, max, draft, onClose, onChange, aut
           {...mentions.textareaProps}
           onKeyDown={onKey}
           rows={1}
+          placeholder={placeholder}
           className="block h-9 max-h-[180px] w-full resize-none bg-transparent px-3 py-2 text-label leading-5 text-text outline-none placeholder:text-faint"
         />
         <div className="flex items-center justify-end gap-0.5 px-1.5 pt-1 pb-1.5 shadow-[inset_0_1px_0_var(--line)]">
