@@ -19,6 +19,7 @@ addEventListener('message', (e) => {
   else if (m.type === 'od:navigated') dash.navigated.push(m.path)
   else if (m.type === 'od:clicked') dash.clicked.push(m.id)
   else if (m.type === 'od:located') dash.located = m.results
+  else if (m.type === 'od:hover') dash.hover = m.id
 })
 dash.send = (m) => f.contentWindow.postMessage(m, DROP)
 f.addEventListener('load', () => {
@@ -35,6 +36,7 @@ dash.open = (path) => { dash.ready = null; dash.located = null; f.src = DROP + p
 dash.mode = (on) => dash.send({ type: 'od:mode', on })
 dash.pins = (pins) => dash.send({ type: 'od:pins', pins })
 dash.focus = (id) => dash.send({ type: 'od:focus', id })
+dash.highlight = (id) => dash.send({ type: 'od:highlight', id })
 dash.width = (px) => { document.getElementById('wrap').style.width = px + 'px' }
 </script>
 </body></html>

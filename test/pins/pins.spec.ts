@@ -352,7 +352,7 @@ test('focus scrolls to a pin and rings it, and a resolved pin is grey and keeps 
     const host = [...document.documentElement.children].find((c) => c.shadowRoot?.querySelector('.pins'))!
     const pin = (id: string) => host.shadowRoot!.querySelector(`.pin[data-id="${id}"]`)!
     const draft = getComputedStyle(host.shadowRoot!.querySelector('.draft')!).backgroundColor
-    return { ringed: pin('deep').classList.contains('act'), number: pin('bar').textContent, grey: getComputedStyle(pin('bar')).backgroundColor, draft }
+    return { ringed: pin('deep').classList.contains('act'), number: pin('bar').textContent, grey: getComputedStyle(pin('bar').querySelector('.g')!).backgroundColor, draft }
   })
   // Grey, never green: green means done. The unsent spot is the lighter teal.
   expect(look).toEqual({ ringed: true, number: '1', grey: 'rgb(148, 163, 184)', draft: 'rgb(45, 212, 191)' })
@@ -481,4 +481,147 @@ test("a page the drop frames itself keeps its links: only the dashboard's frame 
   await inner.locator('#out').click()
   await expect.poll(() => page.frames().some((f) => f.url() === STRANGER + '/away')).toBe(true)
   expect(tabs).toBe(0)
+})
+
+// ---- markers are buttons, and grow a little when pointed at ----
+
+const BAR: Spec = { id: 'bar', number: 3, selector: '#chart > div:nth-of-type(3)', tag: 'div', text: 'Mar' }
+const DEEP: Spec = { id: 'deep', number: 4, selector: '#deep', tag: 'p', text: 'Footnote far down the page' }
+
+/** What a marker looks like where it is drawn: its classes, its box, and its glyph's transform. */
+function marker(frame: Frame, id: string) {
+  return frame.evaluate((pinId) => {
+    const host = [...document.documentElement.children].find((c) => c.shadowRoot?.querySelector('.pins'))!
+    const pin = host.shadowRoot!.querySelector(`.pin[data-id="${pinId}"]`)
+    if (!pin) return null
+    const r = pin.getBoundingClientRect()
+    const g = pin.querySelector('.g')
+    const gs = g ? getComputedStyle(g) : null
+    return {
+      tag: pin.localName, emph: pin.classList.contains('emph'), shadow: getComputedStyle(pin).boxShadow,
+      box: [r.left, r.top, r.width, r.height].map((v) => Math.round(v * 10) / 10),
+      transform: gs?.transform ?? null, origin: gs?.transformOrigin ?? null,
+    }
+  }, id)
+}
+/** The page coordinates of a marker's middle. */
+async function middle(page: Page, frame: Frame, id: string) {
+  const m = (await marker(frame, id))!
+  const f = (await page.locator('#f').boundingBox())!
+  return { x: f.x + m.box[0] + m.box[2] / 2, y: f.y + m.box[1] + m.box[3] / 2 }
+}
+const hover = (page: Page) => page.evaluate(() => window.dash.hover as string | null | undefined)
+
+test('a marker is a button named for its number, and Tab reaches it', async ({ page, browserName }) => {
+  const frame = await open(page, '/form')
+  await pins(page, [{ id: 'para', number: 3, selector: '#para', tag: 'p', text: 'A paragraph' }])
+  await expect(frame.getByRole('button', { name: 'Comment 3' })).toBeVisible()
+  expect((await marker(frame, 'para'))!.tag).toBe('button')
+  await frame.locator('#field').focus()
+  // Safari keeps Tab for fields unless Option is held.
+  await page.keyboard.press(browserName === 'webkit' ? 'Alt+Tab' : 'Tab')
+  await expect(frame.getByRole('button', { name: 'Comment 3' })).toBeFocused()
+})
+
+test('hovering a marker reports it, and leaving reports null', async ({ page }) => {
+  const frame = await open(page, '/')
+  await pins(page, [BAR])
+  await expect.poll(() => marker(frame, 'bar')).not.toBeNull()
+  expect(await hover(page)).toBeUndefined()
+  const at = await middle(page, frame, 'bar')
+  await page.mouse.move(at.x, at.y)
+  await expect.poll(() => hover(page)).toBe('bar')
+  await page.mouse.move(at.x + 200, at.y + 200)
+  await expect.poll(() => hover(page)).toBeNull()
+  // The keyboard's focus counts as the pointer does.
+  await frame.getByRole('button', { name: 'Comment 3' }).focus()
+  await expect.poll(() => hover(page)).toBe('bar')
+  await frame.getByRole('button', { name: 'Comment 3' }).blur()
+  await expect.poll(() => hover(page)).toBeNull()
+})
+
+test('a highlight emphasises its marker and never scrolls', async ({ page }) => {
+  const frame = await open(page, '/')
+  await pins(page, [BAR, DEEP])
+  await expect.poll(() => marker(frame, 'deep')).not.toBeNull()
+  await page.evaluate(() => window.dash.highlight('deep'))
+  await expect.poll(async () => (await marker(frame, 'deep'))!.emph).toBe(true)
+  expect((await marker(frame, 'bar'))!.emph).toBe(false)
+  expect(await frame.evaluate(() => scrollY)).toBe(0)
+  await page.evaluate(() => window.dash.highlight(null))
+  await expect.poll(async () => (await marker(frame, 'deep'))!.emph).toBe(false)
+  expect(await frame.evaluate(() => scrollY)).toBe(0)
+})
+
+test("the emphasis scales the glyph from its tip and leaves the button's box alone", async ({ page }) => {
+  const frame = await open(page, '/')
+  await pins(page, [BAR])
+  await expect.poll(() => marker(frame, 'bar')).not.toBeNull()
+  const before = (await marker(frame, 'bar'))!
+  expect(before.transform).toBe('none')
+  await page.evaluate(() => window.dash.highlight('bar'))
+  await page.waitForTimeout(400)
+  const during = (await marker(frame, 'bar'))!
+  expect(during.emph).toBe(true)
+  expect(during.box).toEqual(before.box)
+  expect(during.transform).toBe('matrix(1.15, 0, 0, 1.15, 0, 0)')
+  expect(during.origin).toBe('0px 0px')
+})
+
+test('with reduced motion the emphasis is a ring and no transform', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  const frame = await open(page, '/')
+  await pins(page, [BAR])
+  await expect.poll(() => marker(frame, 'bar')).not.toBeNull()
+  await page.evaluate(() => window.dash.highlight('bar'))
+  await expect.poll(async () => (await marker(frame, 'bar'))!.emph).toBe(true)
+  await page.waitForTimeout(400)
+  const m = (await marker(frame, 'bar'))!
+  expect(m.transform).toBe('none')
+  expect(m.shadow).toContain('rgb(94, 234, 212)')
+})
+
+test('the draft pin does not emphasise', async ({ page }) => {
+  const frame = await open(page, '/')
+  await page.evaluate(() => window.dash.mode(true))
+  const bar = await centre(page, frame, '.bar >> nth=2')
+  await page.mouse.click(bar.x, bar.y)
+  await expect.poll(() => page.evaluate(() => window.dash.picked.length)).toBe(1)
+  // The draft pin hangs to the bottom right of the click.
+  await page.mouse.move(bar.x + 10, bar.y + 10)
+  await page.waitForTimeout(400)
+  const draft = await frame.evaluate(() => {
+    const host = [...document.documentElement.children].find((c) => c.shadowRoot?.querySelector('.pins'))!
+    const d = host.shadowRoot!.querySelector('.draft')!
+    return { emph: d.classList.contains('emph'), transform: getComputedStyle(d).transform, shown: getComputedStyle(d).display }
+  })
+  expect(draft).toEqual({ emph: false, transform: 'none', shown: 'block' })
+  expect(await hover(page)).toBeUndefined()
+})
+
+test('a tap emphasises once and settles', async ({ browser }) => {
+  const context = await browser.newContext({ hasTouch: true, baseURL: 'http://localhost:7111' })
+  const page = await context.newPage()
+  try {
+    const frame = await open(page, '/')
+    await pins(page, [BAR])
+    await expect.poll(() => marker(frame, 'bar')).not.toBeNull()
+    // Record whether the marker was ever emphasised, since the tap's emphasis is over quickly.
+    await frame.evaluate(() => {
+      const host = [...document.documentElement.children].find((c) => c.shadowRoot?.querySelector('.pins'))!
+      const pin = host.shadowRoot!.querySelector('.pin[data-id="bar"]')!
+      const w = window as unknown as { sawEmph: boolean }
+      w.sawEmph = false
+      new MutationObserver(() => {
+        if (pin.classList.contains('emph')) w.sawEmph = true
+      }).observe(pin, { attributes: true, attributeFilter: ['class'] })
+    })
+    await frame.getByRole('button', { name: 'Comment 3' }).tap()
+    await expect.poll(() => frame.evaluate(() => (window as unknown as { sawEmph: boolean }).sawEmph)).toBe(true)
+    await page.waitForTimeout(600)
+    expect((await marker(frame, 'bar'))!.emph).toBe(false)
+    expect(await page.evaluate(() => window.dash.clicked)).toEqual(['bar'])
+  } finally {
+    await context.close()
+  }
 })

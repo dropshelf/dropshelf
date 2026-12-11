@@ -133,11 +133,18 @@
       100%{box-shadow:0 0 0 10px rgba(45,212,191,0),0 2px 6px rgba(15,23,42,.35)}}
     @media (prefers-reduced-motion:reduce){.draft.land{animation:none}}
     .outline.fixed,.pin.fixed,.draft.fixed{position:fixed}
-    .pin{position:absolute;width:26px;height:26px;border-radius:3px 13px 13px 13px;
-      background:#115E59;color:#fff;font:600 12px/22px ui-monospace,SFMono-Regular,Menlo,monospace;text-align:center;
-      border:2px solid #fff;box-shadow:0 2px 6px rgba(15,23,42,.35);pointer-events:auto;cursor:pointer;box-sizing:border-box;user-select:none}
-    .pin.done{background:#94A3B8}
-    .pin.act{box-shadow:0 0 0 3px #5EEAD4,0 2px 6px rgba(15,23,42,.35)}
+    .pin{position:absolute;display:block;width:26px;height:26px;margin:0;padding:0;border:0;border-radius:3px 13px 13px 13px;
+      background:none;color:#fff;font:600 12px/22px ui-monospace,SFMono-Regular,Menlo,monospace;text-align:center;
+      appearance:none;-webkit-appearance:none;outline:none;pointer-events:auto;cursor:pointer;box-sizing:border-box;
+      user-select:none;-webkit-user-select:none;-webkit-tap-highlight-color:transparent;touch-action:manipulation}
+    .pin:focus-visible{outline:2px solid #5EEAD4;outline-offset:3px}
+    .g{display:block;width:26px;height:26px;border-radius:inherit;background:#115E59;border:2px solid #fff;
+      box-shadow:0 2px 6px rgba(15,23,42,.35);box-sizing:border-box;transform-origin:0 0;
+      transition:transform .2s cubic-bezier(.2,.8,.2,1)}
+    .pin.done .g{background:#94A3B8}
+    .pin.act .g{box-shadow:0 0 0 3px #5EEAD4,0 2px 6px rgba(15,23,42,.35)}
+    .pin.emph .g{transform:scale(1.15);transition:transform .32s cubic-bezier(.34,1.56,.64,1)}
+    @media (prefers-reduced-motion:reduce){.g{transition:none}.pin.emph .g{transform:none}.pin.emph{box-shadow:0 0 0 3px #5EEAD4}}
   </style><div class="catch"></div><div class="outline"></div><div class="caret"></div><div class="pins"></div><div class="draft"></div>`
   const catcher = root.querySelector('.catch')
   const outline = root.querySelector('.outline')
@@ -159,6 +166,26 @@
   let pins = []
   let active = null
   const divs = new Map() // pin id -> its marker
+  // A marker is emphasised, a little larger from its tip, while it is pointed at: the pointer is on
+  // it, the keyboard's focus is on it, the dashboard highlights it (its comment is pointed at in the
+  // panel), or it was just tapped. The dashboard hears which one the pointer or the focus is on, one
+  // id at a time, and only when it changes.
+  let over = null // the marker under the pointer
+  let focused = null // the marker with the keyboard's focus
+  let highlighted = null
+  let tapped = null
+  let tapTimer = 0
+  let pressedAt = -1e9 // when a pointer last went down on a marker: the focus that follows is not the keyboard's
+  let told // the id last sent as od:hover
+  const emphasised = (id) => id === over || id === focused || id === highlighted || id === tapped
+  const mark = () => {
+    for (const [id, d] of divs) d.classList.toggle('emph', emphasised(id))
+    const now = over ?? focused
+    if (now !== told && !(told === undefined && now === null)) {
+      told = now
+      post({ type: 'od:hover', id: now })
+    }
+  }
   const moving = [] // markers on fixed or sticky elements, refreshed every animation frame
 
   // ---- placing markers (section 14) ----
@@ -225,11 +252,45 @@
       keep.add(p.id)
       let d = divs.get(p.id)
       if (!d) {
-        d = document.createElement('div')
-        d.setAttribute('role', 'button')
+        d = document.createElement('button')
+        d.type = 'button'
+        d.appendChild(document.createElement('span')).className = 'g'
         d.addEventListener('click', (e) => {
           e.stopPropagation()
+          // A tap has no pointer resting on the marker, so it gets the emphasis once, for as long
+          // as the marker takes to grow.
+          if (over !== p.id) {
+            tapped = p.id
+            clearTimeout(tapTimer)
+            tapTimer = setTimeout(() => {
+              tapped = null
+              mark()
+            }, 400)
+            mark()
+          }
           post({ type: 'od:clicked', id: p.id })
+        })
+        d.addEventListener('pointerenter', (e) => {
+          if (e.pointerType === 'touch') return
+          over = p.id
+          mark()
+        })
+        d.addEventListener('pointerleave', () => {
+          if (over === p.id) over = null
+          mark()
+        })
+        d.addEventListener('pointerdown', () => {
+          pressedAt = performance.now()
+        })
+        d.addEventListener('focus', () => {
+          // A touch's focus arrives with its click, well after the finger went down.
+          if (performance.now() - pressedAt < 1000) return
+          focused = p.id
+          mark()
+        })
+        d.addEventListener('blur', () => {
+          if (focused === p.id) focused = null
+          mark()
         })
         divs.set(p.id, d)
         layer.appendChild(d)
@@ -237,8 +298,8 @@
       d.dataset.id = p.id
       // Posted is dark teal with its number, the one in the thread; selected adds a light teal ring;
       // resolved is grey and keeps its number.
-      d.className = 'pin' + (p.resolved ? ' done' : '') + (active === p.id ? ' act' : '')
-      d.textContent = String(p.number)
+      d.className = 'pin' + (p.resolved ? ' done' : '') + (active === p.id ? ' act' : '') + (emphasised(p.id) ? ' emph' : '')
+      d.firstChild.textContent = String(p.number)
       d.setAttribute('aria-label', 'Comment ' + p.number)
       const dx = pinX(p.point, m.fixed)
       const dy = pinY(p.point, m.fixed)
@@ -248,8 +309,12 @@
       if (!keep.has(id)) {
         d.remove()
         divs.delete(id)
+        // A marker that goes takes the pointer's and the focus's claim on it along.
+        if (over === id) over = null
+        if (focused === id) focused = null
       }
     }
+    mark()
     const target = picked || hovered
     if (target && target.isConnected) {
       const fixed = stuck(target)
@@ -503,6 +568,10 @@
       matched.clear()
       lastLocated = ''
       recompute()
+    } else if (m.type === 'od:highlight') {
+      // Emphasis only: unlike od:focus it never scrolls the page.
+      highlighted = typeof m.id === 'string' ? m.id : null
+      mark()
     } else if (m.type === 'od:focus') {
       active = String(m.id)
       const p = pins.find((x) => x.id === active)
