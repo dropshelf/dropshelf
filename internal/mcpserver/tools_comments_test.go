@@ -187,13 +187,14 @@ func TestReplyCanResolveInTheSameCall(t *testing.T) {
 	res = call(t, alice, "list_comments", map[string]any{"slug": "board"})
 	require.Empty(t, commentsOf(t, res.StructuredContent.(map[string]any)), "nothing is open any more")
 
-	// Conversation is not resolved: the reply is written, and the tool says which half failed.
+	// Conversation is not resolved, and the refusal comes before anything is written: no reply says
+	// "Thanks." on a comment the call could not resolve.
 	res = call(t, alice, "reply_to_comment", map[string]any{"slug": "board", "comment_id": "2", "body": "Thanks.", "resolve": true})
 	require.True(t, res.IsError)
-	require.Contains(t, text(res), "the reply was written, and the comment was not resolved: ")
+	require.Contains(t, text(res), "the comment was not resolved, and no reply was written: ")
 	res = call(t, alice, "list_comments", map[string]any{"slug": "board", "all": true})
 	items := commentsOf(t, res.StructuredContent.(map[string]any))
-	require.Len(t, items[1]["replies"].([]any), 1, "the reply stands")
+	require.Empty(t, items[1]["replies"], "no reply was written")
 
 	// A reply can reopen: the fix did not hold, and the answer names the comment it reopened.
 	res = call(t, alice, "reply_to_comment", map[string]any{"slug": "board", "comment_id": "1", "body": "Still grey on mobile.", "reopen": true})

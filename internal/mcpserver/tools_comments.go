@@ -139,6 +139,34 @@ func (s *server) replyToCommentTool(srv *mcp.Server) {
 			return toolError("nothing to do: give a body, resolve or reopen", map[string]any{"status": http.StatusBadRequest, "title": "nothing to do"}), nil, nil
 		}
 		hdr := outer(req.Extra)
+		// The state change goes first: it is the step that is refused, for a comment that is no change
+		// request or a caller who may not, and nothing is written before that refusal. It is also the
+		// step that is safe to repeat, so a call sent again after a failed reply leaves one reply.
+		method, done, key := "PUT", "resolved", "resolvedComment"
+		if in.Reopen {
+			method, done, key = "DELETE", "reopened", "reopenedComment"
+		}
+		var parent map[string]any
+		if in.Resolve || in.Reopen {
+			state, err := s.c.do(ctx, hdr, tok, method, commentPath(in.Slug, in.CommentID)+"/resolved", nil, "application/json")
+			if err != nil {
+				return nil, nil, err
+			}
+			defer func() { _ = state.Body.Close() }()
+			if state.StatusCode != http.StatusOK {
+				fail, err := s.fail(ctx, hdr, tok, state, "")
+				if err != nil {
+					return nil, nil, err
+				}
+				if tc, isText := fail.Content[0].(*mcp.TextContent); isText && in.Body != "" {
+					tc.Text = "the comment was not " + done + ", and no reply was written: " + tc.Text
+				}
+				return fail, nil, nil
+			}
+			if err := decode(state, &parent); err != nil {
+				return nil, nil, err
+			}
+		}
 		var out map[string]any
 		if in.Body != "" {
 			res, err := s.c.do(ctx, hdr, tok, "POST", dropPath(in.Slug)+"/comments", jsonBody(map[string]string{"body": in.Body, "parentId": in.CommentID}), "application/json")
@@ -148,7 +176,13 @@ func (s *server) replyToCommentTool(srv *mcp.Server) {
 			defer func() { _ = res.Body.Close() }()
 			if res.StatusCode != http.StatusCreated {
 				fail, err := s.fail(ctx, hdr, tok, res, "")
-				return fail, nil, err
+				if err != nil {
+					return nil, nil, err
+				}
+				if tc, isText := fail.Content[0].(*mcp.TextContent); isText && parent != nil {
+					tc.Text = "the comment is " + done + ", and the reply was not written: " + tc.Text
+				}
+				return fail, nil, nil
 			}
 			if err := decode(res, &out); err != nil {
 				return nil, nil, err
@@ -157,34 +191,9 @@ func (s *server) replyToCommentTool(srv *mcp.Server) {
 			if out["number"] == nil {
 				delete(out, "number")
 			}
-			if !in.Resolve && !in.Reopen {
+			if parent == nil {
 				return ok(fmt.Sprintf("replied on %s", in.Slug), out), out, nil
 			}
-		}
-		method, done, key := "PUT", "resolved", "resolvedComment"
-		if in.Reopen {
-			method, done, key = "DELETE", "reopened", "reopenedComment"
-		}
-		// The reply stands whatever this answers, so a refusal says so: the agent must not send the
-		// reply again.
-		state, err := s.c.do(ctx, hdr, tok, method, commentPath(in.Slug, in.CommentID)+"/resolved", nil, "application/json")
-		if err != nil {
-			return nil, nil, err
-		}
-		defer func() { _ = state.Body.Close() }()
-		if state.StatusCode != http.StatusOK {
-			fail, err := s.fail(ctx, hdr, tok, state, "")
-			if err != nil {
-				return nil, nil, err
-			}
-			if tc, isText := fail.Content[0].(*mcp.TextContent); isText && out != nil {
-				tc.Text = "the reply was written, and the comment was not " + done + ": " + tc.Text
-			}
-			return fail, nil, nil
-		}
-		var parent map[string]any
-		if err := decode(state, &parent); err != nil {
-			return nil, nil, err
 		}
 		// With no reply, the answer is the comment itself.
 		if out == nil {

@@ -2650,7 +2650,7 @@
     },
     {
       "name": "share_drop",
-      "description": "Who can open a drop, read or changed in one call. visibility is every member (public), the owner, admins and the people added to it (restricted), or the owner and admins alone (private). add shares it with people, each as a viewer (may open a restricted drop) or an editor (may also deploy, publish, rename and manage its data); adding someone already added changes their role when one is given. remove takes addresses off. Changes are made in that order, visibility, remove, add, and a refusal stops there with the earlier ones kept. The answer is the drop's visibility and everyone it is shared with, each a viewer or an editor; with only the slug, nothing changes. Only the owner or an admin may do this.",
+      "description": "Who can open a drop, read or changed in one call. visibility is every member (public), the owner, admins and the people added to it (restricted), or the owner and admins alone (private). add shares it with people, each as a viewer (may open a restricted drop) or an editor (may also deploy, publish, rename and manage its data); adding someone already added changes their role when one is given. remove takes addresses off, and the answer names any the drop was not shared with. Changes are made in that order, visibility, remove, add, and a refusal stops there, names the earlier ones, and they are kept. The answer is the drop's visibility and everyone it is shared with, each a viewer or an editor; with only the slug, nothing changes. Only the owner or an admin may do this.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {

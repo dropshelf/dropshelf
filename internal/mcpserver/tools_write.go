@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strings"
 
 	"github.com/google/jsonschema-go/jsonschema"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -123,7 +124,10 @@ type shareIn struct {
 
 // sharing answers who can open a drop after a call: its visibility beside the people list. The
 // list's path names the drop and nothing narrower, so its 404 is no such drop.
-func (s *server) sharing(ctx context.Context, hdr http.Header, tok, slugName, visibility string) (*mcp.CallToolResult, any, error) {
+//
+// absent are the addresses a remove named that the drop did not have: said in the answer, so a
+// mistyped address does not read as someone taken off.
+func (s *server) sharing(ctx context.Context, hdr http.Header, tok, slugName, visibility string, absent []string) (*mcp.CallToolResult, any, error) {
 	page, fail, err := s.readJSON(ctx, hdr, tok, dropPath(slugName)+"/people", slugName)
 	if err != nil || fail != nil {
 		return fail, nil, err
@@ -137,7 +141,24 @@ func (s *server) sharing(ctx context.Context, hdr http.Header, tok, slugName, vi
 	}
 	page["visibility"] = visibility
 	items, _ := page["items"].([]any)
-	return ok(fmt.Sprintf("%s is %s, shared with %d people", slugName, visibility, len(items)), page), page, nil
+	msg := fmt.Sprintf("%s is %s, shared with %d people", slugName, visibility, len(items))
+	if len(absent) > 0 {
+		page["notOnDrop"] = absent
+		msg += "; not removed, because the drop was not shared with them: " + strings.Join(absent, ", ")
+	}
+	return ok(msg, page), page, nil
+}
+
+// afterChanges puts what a share_drop call had already changed in front of the refusal that stopped
+// it: the changes stand, and an agent that reads only the refusal would think nothing happened.
+func afterChanges(fail *mcp.CallToolResult, done []string) *mcp.CallToolResult {
+	if fail == nil || len(done) == 0 || len(fail.Content) == 0 {
+		return fail
+	}
+	if tc, isText := fail.Content[0].(*mcp.TextContent); isText {
+		tc.Text = "already changed and kept: " + strings.Join(done, ", ") + ". Then refused: " + tc.Text
+	}
+	return fail
 }
 
 // shareInput is share_drop's input schema: the one the SDK infers from shareIn, with the two lists
@@ -155,7 +176,7 @@ func shareInput() *jsonschema.Schema {
 }
 
 func (s *server) shareDropTool(srv *mcp.Server) {
-	t := &mcp.Tool{Name: "share_drop", Description: "Who can open a drop, read or changed in one call. visibility is every member (public), the owner, admins and the people added to it (restricted), or the owner and admins alone (private). add shares it with people, each as a viewer (may open a restricted drop) or an editor (may also deploy, publish, rename and manage its data); adding someone already added changes their role when one is given. remove takes addresses off. Changes are made in that order, visibility, remove, add, and a refusal stops there with the earlier ones kept. The answer is the drop's visibility and everyone it is shared with, each a viewer or an editor; with only the slug, nothing changes. Only the owner or an admin may do this.",
+	t := &mcp.Tool{Name: "share_drop", Description: "Who can open a drop, read or changed in one call. visibility is every member (public), the owner, admins and the people added to it (restricted), or the owner and admins alone (private). add shares it with people, each as a viewer (may open a restricted drop) or an editor (may also deploy, publish, rename and manage its data); adding someone already added changes their role when one is given. remove takes addresses off, and the answer names any the drop was not shared with. Changes are made in that order, visibility, remove, add, and a refusal stops there, names the earlier ones, and they are kept. The answer is the drop's visibility and everyone it is shared with, each a viewer or an editor; with only the slug, nothing changes. Only the owner or an admin may do this.",
 		Annotations: destructive, InputSchema: shareInput()}
 	mcp.AddTool(srv, t, func(ctx context.Context, req *mcp.CallToolRequest, in shareIn) (*mcp.CallToolResult, any, error) {
 		tok, err := token(req)
@@ -164,6 +185,7 @@ func (s *server) shareDropTool(srv *mcp.Server) {
 		}
 		hdr := outer(req.Extra)
 		visibility := ""
+		var done, absent []string
 		if in.Visibility != "" {
 			res, err := s.c.do(ctx, hdr, tok, "PATCH", dropPath(in.Slug), jsonBody(map[string]string{"visibility": in.Visibility}), "application/json")
 			if err != nil {
@@ -179,6 +201,7 @@ func (s *server) shareDropTool(srv *mcp.Server) {
 				return nil, nil, err
 			}
 			visibility, _ = drop["visibility"].(string)
+			done = append(done, "visibility is "+visibility)
 		}
 		for _, email := range in.Remove {
 			res, err := s.c.do(ctx, hdr, tok, "DELETE", dropPath(in.Slug)+"/people/"+url.PathEscape(email), nil, "")
@@ -191,7 +214,12 @@ func (s *server) shareDropTool(srv *mcp.Server) {
 			if res.StatusCode >= 300 && res.StatusCode != http.StatusNotFound {
 				fail, err := s.fail(ctx, hdr, tok, res, "")
 				_ = res.Body.Close()
-				return fail, nil, err
+				return afterChanges(fail, done), nil, err
+			}
+			if res.StatusCode == http.StatusNotFound {
+				absent = append(absent, email)
+			} else {
+				done = append(done, "removed "+email)
 			}
 			_ = res.Body.Close()
 		}
@@ -209,11 +237,12 @@ func (s *server) shareDropTool(srv *mcp.Server) {
 			if res.StatusCode >= 300 {
 				fail, err := s.fail(ctx, hdr, tok, res, in.Slug)
 				_ = res.Body.Close()
-				return fail, nil, err
+				return afterChanges(fail, done), nil, err
 			}
 			_ = res.Body.Close()
+			done = append(done, "added "+person.Email)
 		}
-		return s.sharing(ctx, hdr, tok, in.Slug, visibility)
+		return s.sharing(ctx, hdr, tok, in.Slug, visibility, absent)
 	})
 }
 

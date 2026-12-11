@@ -71,7 +71,20 @@ func TestViewerToolsAreIdempotent(t *testing.T) {
 		require.Len(t, res.StructuredContent.(map[string]any)["items"], 0)
 	}
 
-	res := call(t, alice, "share_drop", map[string]any{"slug": "nope", "remove": []string{"bob@example.com"}})
+	// An address the drop was not shared with is named, so a mistyped one does not read as removed.
+	res := call(t, alice, "share_drop", map[string]any{"slug": "vw", "remove": []string{"bbo@example.com"}})
+	require.False(t, res.IsError, text(res))
+	require.Contains(t, text(res), "not removed, because the drop was not shared with them: bbo@example.com")
+	require.Equal(t, []any{"bbo@example.com"}, res.StructuredContent.(map[string]any)["notOnDrop"])
+
+	// A refusal part way names what the call had already changed, since that is kept.
+	res = call(t, alice, "share_drop", map[string]any{"slug": "vw", "visibility": "public", "add": []map[string]any{{"email": "carol@example.com"}, {"email": "dan@example.com", "role": "owner"}}})
+	require.True(t, res.IsError)
+	require.Contains(t, text(res), "already changed and kept: visibility is public, added carol@example.com. Then refused: ")
+	res = call(t, alice, "share_drop", map[string]any{"slug": "vw", "visibility": "restricted", "remove": []string{"carol@example.com"}})
+	require.False(t, res.IsError, text(res))
+
+	res = call(t, alice, "share_drop", map[string]any{"slug": "nope", "remove": []string{"bob@example.com"}})
 	require.True(t, res.IsError)
 	require.Equal(t, "no such drop: nope", text(res))
 
