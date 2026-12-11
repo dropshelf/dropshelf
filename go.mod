@@ -5,18 +5,19 @@ go 1.26.0
 // The one Go toolchain this repository uses. It is deliberately a patch version and not a line:
 // govulncheck reports the standard library of the toolchain that built the code, so "which patch"
 // is a security property here and not a detail. go1.26.0, the "go" directive above, carries 24
-// vulnerabilities reachable from this code; go1.26.11 fixes the net/http one (GO-2026-6859)
-// govulncheck reported against go1.26.10, and is the newest patch of the line the image is built from.
+// vulnerabilities reachable from this code; go1.26.12 fixes the net/http ones (GO-2026-7051,
+// GO-2026-7052) govulncheck reported against go1.26.11, and is the newest patch of the line the
+// image is built from.
 //
 // This line is the single source of truth for three consumers: actions/setup-go prefers a toolchain
 // directive over the go directive when it reads go-version-file: go.mod, so every CI job and the
-// vulnerability scan resolve it; and Dockerfile's build stage pins golang:1.26.11, which
+// vulnerability scan resolve it; and Dockerfile's build stage pins golang:1.26.12, which
 // internal/toolchaincheck asserts is this exact version. Raising it here without raising the
 // Dockerfile fails "make test".
 //
 // The "go" directive above stays where it is. It is the language floor, which is what a consumer of
 // this module has to satisfy, and it is not the toolchain anything builds with.
-toolchain go1.26.11
+toolchain go1.26.12
 
 require (
 	cloud.google.com/go/storage v1.69.0
@@ -39,11 +40,11 @@ require (
 	github.com/snowflakedb/gosnowflake/v2 v2.3.0
 	github.com/stretchr/testify v1.12.1
 	github.com/zalando/go-keyring v0.2.6
-	golang.org/x/crypto v0.58.0
-	golang.org/x/net v0.62.0
+	golang.org/x/crypto v0.60.0
+	golang.org/x/net v0.64.0
 	golang.org/x/oauth2 v0.36.0
-	golang.org/x/sync v0.24.0
-	golang.org/x/term v0.47.0
+	golang.org/x/sync v0.25.0
+	golang.org/x/term v0.48.0
 	google.golang.org/api v0.288.0
 	gopkg.in/yaml.v3 v3.0.1
 )
@@ -136,8 +137,8 @@ require (
 	go.opentelemetry.io/otel/trace v1.47.0 // indirect
 	go.yaml.in/yaml/v3 v3.0.5 // indirect
 	golang.org/x/exp v0.0.0-20260813180055-c1d0aacb2297 // indirect
-	golang.org/x/sys v0.49.0 // indirect
-	golang.org/x/text v0.43.0 // indirect
+	golang.org/x/sys v0.50.0 // indirect
+	golang.org/x/text v0.44.0 // indirect
 	golang.org/x/time v0.15.0 // indirect
 	google.golang.org/genproto v0.0.0-20260715232425-e75dac1f907d // indirect
 	google.golang.org/genproto/googleapis/api v0.0.0-20260715232425-e75dac1f907d // indirect

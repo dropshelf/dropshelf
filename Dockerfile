@@ -28,7 +28,7 @@ RUN mkdir -p /src/internal/web/dist && npm run build
 # by nobody. It was golang:1.26 before, a line rather than a version, which is unpinned in the
 # direction that matters: whatever patch that tag pointed at was what shipped, and nothing compared
 # it with what the vulnerability gate had scanned.
-FROM --platform=$BUILDPLATFORM golang:1.26.11 AS build
+FROM --platform=$BUILDPLATFORM golang:1.26.12 AS build
 WORKDIR /src
 COPY go.mod go.sum ./
 # Modules belong in a layer: CI can restore it directly instead of copying the entire module

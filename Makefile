@@ -245,7 +245,7 @@ lint-version:
 # library CVEs and no finding about this code at all. That is not a false positive, it is a reason to
 # update Go.
 #
-# Which toolchain that is, here and in CI, is go.mod's toolchain directive: go1.26.11, the same one
+# Which toolchain that is, here and in CI, is go.mod's toolchain directive: go1.26.12, the same one
 # the Dockerfile builds the shipped binary with. So this target scans what ships. A standard-library
 # finding is then a real one, and the fix is to raise that directive and the Dockerfile's base image
 # together; internal/toolchaincheck fails make test if only one of them moves. Overriding the

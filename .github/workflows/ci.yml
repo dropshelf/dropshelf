@@ -94,7 +94,7 @@ jobs:
       - uses: actions/checkout@v7
       # go.mod's toolchain directive is the single source of truth for the Go version, and no workflow
       # here names one: what setup-go installs from the file is that directive rather than the go
-      # directive, which it prefers, so every job and the vulncheck job resolve go1.26.11 from it.
+      # directive, which it prefers, so every job and the vulncheck job resolve go1.26.12 from it.
       # The Dockerfile is the one other place a Go version is spelled, on its build stage, and it is
       # held equal to this one by internal/toolchaincheck rather than derived from it, so raising one
       # without the other fails make test-unit below instead of shipping a binary built on a toolchain
@@ -397,7 +397,7 @@ jobs:
   # is what go.mod resolved to then, carries 24 standard-library vulnerabilities reachable from this
   # code, and this job saw none of them. The arrangement now is one patched toolchain named once, in
   # go.mod's toolchain directive, which setup-go prefers over the go directive when it reads
-  # go-version-file: go.mod. So this job, the jobs above and the Dockerfile all build with go1.26.11,
+  # go-version-file: go.mod. So this job, the jobs above and the Dockerfile all build with go1.26.12,
   # and internal/toolchaincheck fails make test if any of the three moves alone.
   #
   # What this means for a red gate: a standard-library finding here is now a real one about the
