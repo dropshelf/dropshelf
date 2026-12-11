@@ -38,7 +38,7 @@ func TestRenameRetentionVisibilityAndViewers(t *testing.T) {
 	require.False(t, res.IsError, text(res))
 	require.Equal(t, "private", res.StructuredContent.(map[string]any)["visibility"], "the third value")
 	// One call does both: the drop becomes restricted and bob is added to it.
-	res = call(t, alice, "share_drop", map[string]any{"slug": "two", "visibility": "restricted", "add": []string{"bob@example.com"}})
+	res = call(t, alice, "share_drop", map[string]any{"slug": "two", "visibility": "restricted", "add": []map[string]any{{"email": "bob@example.com"}}})
 	require.False(t, res.IsError, text(res))
 	require.Equal(t, "restricted", res.StructuredContent.(map[string]any)["visibility"])
 	require.Len(t, res.StructuredContent.(map[string]any)["items"], 1)
@@ -61,7 +61,7 @@ func TestViewerToolsAreIdempotent(t *testing.T) {
 	alice := h.session(t, "alice")
 
 	for range 2 {
-		res := call(t, alice, "share_drop", map[string]any{"slug": "vw", "add": []string{"bob@example.com"}})
+		res := call(t, alice, "share_drop", map[string]any{"slug": "vw", "add": []map[string]any{{"email": "bob@example.com"}}})
 		require.False(t, res.IsError, text(res))
 		require.Len(t, res.StructuredContent.(map[string]any)["items"], 1)
 	}
@@ -75,16 +75,12 @@ func TestViewerToolsAreIdempotent(t *testing.T) {
 	require.True(t, res.IsError)
 	require.Equal(t, "no such drop: nope", text(res))
 
-	res = call(t, alice, "share_drop", map[string]any{"slug": "vw", "add": []string{"not an address"}})
+	res = call(t, alice, "share_drop", map[string]any{"slug": "vw", "add": []map[string]any{{"email": "not an address"}}})
 	require.True(t, res.IsError, "a refusal other than the conflict still reaches the agent")
 	require.Contains(t, text(res), "Invalid email")
 
-	res = call(t, alice, "share_drop", map[string]any{"slug": "vw", "role": "editor"})
-	require.True(t, res.IsError, "a role with nobody to give it to is refused")
-	require.Contains(t, text(res), "role is for the addresses in add")
-
 	// A refusal stops the call, and what was done before it is kept: carol is added, the bad address is not.
-	res = call(t, alice, "share_drop", map[string]any{"slug": "vw", "add": []string{"carol@example.com", "not an address"}})
+	res = call(t, alice, "share_drop", map[string]any{"slug": "vw", "add": []map[string]any{{"email": "carol@example.com"}, {"email": "not an address"}}})
 	require.True(t, res.IsError)
 	res = call(t, alice, "share_drop", map[string]any{"slug": "vw"})
 	require.False(t, res.IsError, text(res))
@@ -185,16 +181,21 @@ func TestAddPersonCarriesARole(t *testing.T) {
 		}
 		return ""
 	}
-	res := call(t, alice, "share_drop", map[string]any{"slug": "crew", "add": []string{"bob@example.com"}, "role": "editor"})
+	res := call(t, alice, "share_drop", map[string]any{"slug": "crew", "add": []map[string]any{{"email": "bob@example.com", "role": "editor"}}})
 	require.False(t, res.IsError, text(res))
 	require.Equal(t, "editor", roleOf(res, "bob@example.com"))
-	res = call(t, alice, "share_drop", map[string]any{"slug": "crew", "add": []string{"bob@example.com"}})
+	res = call(t, alice, "share_drop", map[string]any{"slug": "crew", "add": []map[string]any{{"email": "bob@example.com"}}})
 	require.False(t, res.IsError, text(res))
 	require.Equal(t, "editor", roleOf(res, "bob@example.com"), "left out, the role is kept")
 	res = call(t, alice, "share_drop", map[string]any{"slug": "crew"})
 	require.False(t, res.IsError, text(res))
 	require.Equal(t, "editor", roleOf(res, "bob@example.com"))
-	res = call(t, alice, "share_drop", map[string]any{"slug": "crew", "add": []string{"carol@example.com"}, "role": "owner"})
+	// Each person carries a role of their own, so a viewer and an editor go in one call.
+	res = call(t, alice, "share_drop", map[string]any{"slug": "crew", "add": []map[string]any{{"email": "dan@example.com", "role": "viewer"}, {"email": "erin@example.com", "role": "editor"}}})
+	require.False(t, res.IsError, text(res))
+	require.Equal(t, "viewer", roleOf(res, "dan@example.com"))
+	require.Equal(t, "editor", roleOf(res, "erin@example.com"))
+	res = call(t, alice, "share_drop", map[string]any{"slug": "crew", "add": []map[string]any{{"email": "carol@example.com", "role": "owner"}}})
 	require.True(t, res.IsError)
 	require.Contains(t, text(res), "viewer or editor")
 }
@@ -207,7 +208,7 @@ func TestAddPersonAtTheCapIsAnError(t *testing.T) {
 	for i := 0; i < store.MaxGrantsPerDrop; i++ {
 		h.share(t, "alice", "full", fmt.Sprintf("p%d@example.com", i))
 	}
-	res := call(t, h.session(t, "alice"), "share_drop", map[string]any{"slug": "full", "add": []string{"one-more@example.com"}})
+	res := call(t, h.session(t, "alice"), "share_drop", map[string]any{"slug": "full", "add": []map[string]any{{"email": "one-more@example.com"}}})
 	require.True(t, res.IsError, text(res))
 	require.Contains(t, text(res), "200")
 }

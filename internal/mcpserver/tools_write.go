@@ -107,12 +107,18 @@ func (s *server) updateDropTool(srv *mcp.Server) {
 	})
 }
 
+// sharePerson is one person share_drop adds, with a role of their own, so a viewer and an editor go
+// in one call.
+type sharePerson struct {
+	Email string `json:"email" jsonschema:"a bare address; the person need not have signed in yet"`
+	Role  string `json:"role,omitempty" jsonschema:"viewer or editor; omit to add a viewer, or to keep the role of someone already added"`
+}
+
 type shareIn struct {
-	Slug       string   `json:"slug" jsonschema:"the drop's name, the first label of its address"`
-	Visibility string   `json:"visibility,omitempty" jsonschema:"public, restricted, or private (the owner and admins alone); omit to leave it"`
-	Add        []string `json:"add,omitempty" jsonschema:"addresses to share the drop with; a person need not have signed in yet"`
-	Role       string   `json:"role,omitempty" jsonschema:"viewer or editor, for the addresses in add; omit to add a viewer, or to keep the role of someone already added"`
-	Remove     []string `json:"remove,omitempty" jsonschema:"addresses to take off the drop, as the answer's items show them"`
+	Slug       string        `json:"slug" jsonschema:"the drop's name, the first label of its address"`
+	Visibility string        `json:"visibility,omitempty" jsonschema:"public, restricted, or private (the owner and admins alone); omit to leave it"`
+	Add        []sharePerson `json:"add,omitempty" jsonschema:"the people to share the drop with, each with a role of their own"`
+	Remove     []string      `json:"remove,omitempty" jsonschema:"addresses to take off the drop, as the answer's items show them"`
 }
 
 // sharing answers who can open a drop after a call: its visibility beside the people list. The
@@ -149,7 +155,7 @@ func shareInput() *jsonschema.Schema {
 }
 
 func (s *server) shareDropTool(srv *mcp.Server) {
-	t := &mcp.Tool{Name: "share_drop", Description: "Who can open a drop, read or changed in one call. visibility is every member (public), the owner, admins and the people added to it (restricted), or the owner and admins alone (private). add shares it with addresses as a viewer (may open a restricted drop) or an editor (may also deploy, publish, rename and manage its data); adding someone already added changes their role when role is given. remove takes addresses off. Changes are made in that order, visibility, remove, add, and a refusal stops there with the earlier ones kept. The answer is the drop's visibility and everyone it is shared with, each a viewer or an editor; with only the slug, nothing changes. Only the owner or an admin may do this.",
+	t := &mcp.Tool{Name: "share_drop", Description: "Who can open a drop, read or changed in one call. visibility is every member (public), the owner, admins and the people added to it (restricted), or the owner and admins alone (private). add shares it with people, each as a viewer (may open a restricted drop) or an editor (may also deploy, publish, rename and manage its data); adding someone already added changes their role when one is given. remove takes addresses off. Changes are made in that order, visibility, remove, add, and a refusal stops there with the earlier ones kept. The answer is the drop's visibility and everyone it is shared with, each a viewer or an editor; with only the slug, nothing changes. Only the owner or an admin may do this.",
 		Annotations: destructive, InputSchema: shareInput()}
 	mcp.AddTool(srv, t, func(ctx context.Context, req *mcp.CallToolRequest, in shareIn) (*mcp.CallToolResult, any, error) {
 		tok, err := token(req)
@@ -157,9 +163,6 @@ func (s *server) shareDropTool(srv *mcp.Server) {
 			return nil, nil, err
 		}
 		hdr := outer(req.Extra)
-		if in.Role != "" && len(in.Add) == 0 {
-			return toolError("role is for the addresses in add: give add, or leave role out", map[string]any{"status": http.StatusBadRequest, "title": "role without add"}), nil, nil
-		}
 		visibility := ""
 		if in.Visibility != "" {
 			res, err := s.c.do(ctx, hdr, tok, "PATCH", dropPath(in.Slug), jsonBody(map[string]string{"visibility": in.Visibility}), "application/json")
@@ -192,10 +195,10 @@ func (s *server) shareDropTool(srv *mcp.Server) {
 			}
 			_ = res.Body.Close()
 		}
-		for _, email := range in.Add {
-			body := map[string]string{"email": email}
-			if in.Role != "" {
-				body["role"] = in.Role
+		for _, person := range in.Add {
+			body := map[string]string{"email": person.Email}
+			if person.Role != "" {
+				body["role"] = person.Role
 			}
 			res, err := s.c.do(ctx, hdr, tok, "POST", dropPath(in.Slug)+"/people", jsonBody(body), "application/json")
 			if err != nil {

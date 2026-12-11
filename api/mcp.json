@@ -2650,14 +2650,28 @@
     },
     {
       "name": "share_drop",
-      "description": "Who can open a drop, read or changed in one call. visibility is every member (public), the owner, admins and the people added to it (restricted), or the owner and admins alone (private). add shares it with addresses as a viewer (may open a restricted drop) or an editor (may also deploy, publish, rename and manage its data); adding someone already added changes their role when role is given. remove takes addresses off. Changes are made in that order, visibility, remove, add, and a refusal stops there with the earlier ones kept. The answer is the drop's visibility and everyone it is shared with, each a viewer or an editor; with only the slug, nothing changes. Only the owner or an admin may do this.",
+      "description": "Who can open a drop, read or changed in one call. visibility is every member (public), the owner, admins and the people added to it (restricted), or the owner and admins alone (private). add shares it with people, each as a viewer (may open a restricted drop) or an editor (may also deploy, publish, rename and manage its data); adding someone already added changes their role when one is given. remove takes addresses off. Changes are made in that order, visibility, remove, add, and a refusal stops there with the earlier ones kept. The answer is the drop's visibility and everyone it is shared with, each a viewer or an editor; with only the slug, nothing changes. Only the owner or an admin may do this.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
           "add": {
-            "description": "addresses to share the drop with; a person need not have signed in yet",
+            "description": "the people to share the drop with, each with a role of their own",
             "items": {
-              "type": "string"
+              "additionalProperties": false,
+              "properties": {
+                "email": {
+                  "description": "a bare address; the person need not have signed in yet",
+                  "type": "string"
+                },
+                "role": {
+                  "description": "viewer or editor; omit to add a viewer, or to keep the role of someone already added",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "email"
+              ],
+              "type": "object"
             },
             "type": "array"
           },
@@ -2667,10 +2681,6 @@
               "type": "string"
             },
             "type": "array"
-          },
-          "role": {
-            "description": "viewer or editor, for the addresses in add; omit to add a viewer, or to keep the role of someone already added",
-            "type": "string"
           },
           "slug": {
             "description": "the drop's name, the first label of its address",
