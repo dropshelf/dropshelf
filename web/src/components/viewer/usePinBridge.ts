@@ -244,11 +244,13 @@ export function usePinBridge(frame: RefObject<HTMLIFrameElement | null>, dropUrl
   )
   const refocus = useCallback(
     (id: string) => {
-      // The frame takes the focus first, so the marker's focus inside it is the keyboard's own.
-      frame.current?.focus()
+      if (!enabled || !origin) return
+      // The frame takes the focus first, so the marker's focus inside it is the keyboard's own. The
+      // stage does not scroll for it: the page stays where the reader left it.
+      frame.current?.focus({ preventScroll: true })
       send({ type: 'od:refocus', id })
     },
-    [send, frame],
+    [send, frame, enabled, origin],
   )
   const focus = useCallback((id: string) => send({ type: 'od:focus', id }), [send])
   const onPicked = useCallback((fn: ((p: Picked) => void) | null) => void (handlers.current.picked = fn), [])

@@ -119,11 +119,16 @@ export function useThread(slug: string, pins: ThreadPins | undefined): Thread {
     if (withPins && isSuccess && hasNextPage && !isFetchingNextPage) void fetchNextPage()
   }, [withPins, isSuccess, hasNextPage, isFetchingNextPage, fetchNextPage])
 
-  const byId = (id: string) => items.find((c) => c.id === id)
-  const onPage = (id: string) => {
-    if (!pins || !specs.some((s) => s.id === id)) return false
-    const seen = pins.located.get(id)
-    return !seen || (seen.found && seen.visible)
-  }
+  // Stable while what they answer from is, so an effect can depend on them.
+  const byId = useCallback((id: string) => items.find((c) => c.id === id), [items])
+  const located = pins?.located
+  const onPage = useCallback(
+    (id: string) => {
+      if (!located || !specs.some((s) => s.id === id)) return false
+      const seen = located.get(id)
+      return !seen || (seen.found && seen.visible)
+    },
+    [located, specs],
+  )
   return { query, items, byId, pinOf, setOpen, clearOpen, onPage }
 }

@@ -389,13 +389,22 @@ test('many boxes in one animation frame are one change, the last', () => {
   expect(seen).toEqual([null, { id: 'a', rect: { ...box, top: 49 }, inView: true }])
 })
 
-test('a box waiting for its frame is dropped by track(null), a reload and a page change', () => {
+test('a box that was waiting when the tracked pin changed is not taken up, even when the first pin is tracked again', () => {
   const r = withPins()
-  const send = () => act(() => void window.dispatchEvent(new MessageEvent('message', { data: { type: 'od:rect', id: 'a', rect: box, inView: true }, origin: DROP, source: frame.contentWindow })))
-  for (const drop of [() => r.result.current.track(null), () => r.result.current.onFrameLoad(), () => from({ type: 'od:navigated', path: '/x' })]) {
+  const send = (id: string) => act(() => void window.dispatchEvent(new MessageEvent('message', { data: { type: 'od:rect', id, rect: box, inView: true }, origin: DROP, source: frame.contentWindow })))
+  act(() => r.result.current.track('a'))
+  send('a')
+  // Before the animation frame: another pin, then the first again. The box that waited is from before.
+  act(() => r.result.current.track('b'))
+  act(() => r.result.current.track('a'))
+  act(() => void vi.advanceTimersByTime(20))
+  expect(r.result.current.tracked).toBeNull()
+  // The same for a reload and a page change.
+  for (const drop of [() => r.result.current.onFrameLoad(), () => from({ type: 'od:navigated', path: '/x' })]) {
     act(() => r.result.current.track('a'))
-    send()
+    send('a')
     act(() => drop())
+    act(() => r.result.current.track('a'))
     act(() => void vi.advanceTimersByTime(20))
     expect(r.result.current.tracked).toBeNull()
   }
@@ -416,8 +425,11 @@ test('refocus gives the frame the focus before it asks, so the marker takes it',
   const r = withPins()
   const button = document.body.appendChild(document.createElement('button'))
   button.focus()
+  const focus = vi.spyOn(frame, 'focus')
   act(() => r.result.current.refocus('b'))
   expect(document.activeElement).toBe(frame)
+  // Without scrolling the stage to it.
+  expect(focus).toHaveBeenCalledWith({ preventScroll: true })
   expect(sent).toEqual([{ type: 'od:refocus', id: 'b' }])
   button.remove()
 })
