@@ -78,9 +78,10 @@ export default function Stage({ drop, width, onWidth, preview, onBackToLive, rel
             padding and 12 more), not placed inside the frame: a frame taller than a small screen
             scrolls, and the toolbar has to stay in sight. It comes before the frame in the document
             so the keyboard reaches it without crossing the whole website. The layer lets clicks
-            through to the page; only the toolbar itself takes them. */}
+            through to the page; only the toolbar itself takes them. It is above the layer drawn
+            beside a pin, so nothing there covers it. */}
         {frame && (
-          <div className="pointer-events-none absolute inset-x-0 bottom-7 z-10 flex justify-center px-3">
+          <div className="pointer-events-none absolute inset-x-0 bottom-7 z-20 flex justify-center px-3">
             <Toolbar width={width} onWidth={onWidth} pin={pin} data={dataOn ? <DataSources slug={drop.slug} toolClass={tool} onChanged={onDataChanged} /> : undefined} />
           </div>
         )}

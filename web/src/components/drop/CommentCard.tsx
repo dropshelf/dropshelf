@@ -1,12 +1,11 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
-import { Check, ChevronsDownUp, CircleCheck, Pencil, Reply, RotateCcw, SmilePlus, Terminal, Trash2 } from 'lucide-react'
+import { Check, ChevronsDownUp, CircleCheck, Pencil, Reply, RotateCcw, SmilePlus, Trash2 } from 'lucide-react'
 import { detailOf } from '../../api/client'
 import { useDeleteComment, useReact, useResolveComment } from '../../api/queries'
 import type { Comment, Drop, User } from '../../api/types'
-import { agoCompact, relative } from '../../lib/expiry'
+import { agoCompact } from '../../lib/expiry'
 import type { ReactionName } from '../../lib/reactions'
 import { canEdit } from '../../lib/roles'
-import Avatar from '../ui/Avatar'
 import Badge from '../ui/Badge'
 import { cn } from '../ui/cn'
 import Tooltip from '../ui/Tooltip'
@@ -14,29 +13,8 @@ import CommentEditBox from './CommentEditBox'
 import PinGlyph from './PinGlyph'
 import ReactionPicker from './ReactionPicker'
 import Reactions from './Reactions'
-import { withMentions } from './useMentions'
-
-const nameOf = (o: { name: string; email: string }) => o.name || o.email
-
-/**
- * shortName is what the thread prints for a person (design-system.html, Comments): the first name and
- * the last name's initial, "Kari B.", the one name when there is only one, and the email when there is
- * none. Buttons and labels keep the full name.
- */
-function shortName(o: { name: string; email: string }): string {
-  const parts = o.name.trim().split(/\s+/).filter(Boolean)
-  if (parts.length === 0) return o.email
-  if (parts.length === 1) return parts[0]
-  return `${parts[0]} ${Array.from(parts[parts.length - 1])[0].toUpperCase()}.`
-}
-
-/** bodyOf is a comment's text with the people it mentions picked out, each with their email in a tooltip (design 2026-10-24 section 17). */
-const bodyOf = (c: Comment) =>
-  withMentions(c.body, c.mentions, (o, text, key) => (
-    <Tooltip key={key} label={o.email}>
-      <span className="font-semibold text-accent-text">{text}</span>
-    </Tooltip>
-  ))
+import { Byline, CommentText } from './CommentBody'
+import { nameOf, shortName } from './names'
 
 // The actions float as a small bar at the right end of the item's own header row, centred on it and
 // inside the comment (design-system.html, Comments), so they take no line of their own. At rest the
@@ -129,7 +107,8 @@ function ReactControl({ id, label, mine, open, onOpen, onPick }: {
  *
  * highlight is the comment a notification opened: it is opened if it was folded, scrolled into view
  * and given the focus, on its check or, for a reader who may not resolve, on Reply. The card does this
- * itself when it mounts, so it happens exactly when the thread has loaded.
+ * itself when it mounts, so it happens exactly when the thread has loaded. ringed is the quieter one,
+ * for a pin clicked on the page.
  *
  * replyBox is the box the thread opens under this comment while someone replies to it; Comments owns
  * which one is open, since only one is at a time.
@@ -148,13 +127,18 @@ function ReactControl({ id, label, mine, open, onOpen, onPick }: {
  * otherwise, and, when the pin's element is gone from the live page, one quiet line says so.
  * onOpenChange tells the thread whether a resolved comment is open, since only then is its pin drawn.
  */
-export default function CommentCard({ comment: c, drop, me, highlight, highlightKey, onReply, replyBox, pin, onOpenChange }: {
+export default function CommentCard({ comment: c, drop, me, highlight, highlightKey, ringed, onReply, replyBox, pin, onOpenChange }: {
   comment: Comment
   drop: Drop
   me: User
   highlight: boolean
   /** highlightKey changes when the same comment is highlighted again, so it comes back into view. */
   highlightKey?: string
+  /**
+   * ringed marks the comment as highlight does and brings it into view, without opening it or moving
+   * the focus: its pin was clicked on the page, and the reader is still there. A new number rings it again.
+   */
+  ringed?: number
   onReply: () => void
   replyBox?: ReactNode
   pin?: { number: number; gone: boolean; onShow?: () => void }
@@ -216,6 +200,9 @@ export default function CommentCard({ comment: c, drop, me, highlight, highlight
     li.current?.scrollIntoView?.({ block: 'center' })
     ;(checkRef.current ?? replyRef.current)?.focus({ preventScroll: true })
   }, [highlight, highlightKey])
+  useEffect(() => {
+    if (ringed !== undefined) li.current?.scrollIntoView?.({ block: 'nearest' })
+  }, [ringed])
 
   const check = mayResolve && (
     <Tooltip label={isResolved ? 'Reopen' : 'Resolve'}>
@@ -236,29 +223,6 @@ export default function CommentCard({ comment: c, drop, me, highlight, highlight
     </Tooltip>
   )
 
-  const via = (x: Comment) =>
-    x.via && (
-      <Badge tone="ai" icon={<Terminal aria-hidden="true" />} className="h-5 shrink-0">
-        via {x.via}
-      </Badge>
-    )
-  // The time is compact on screen, "2h", the words for a screen reader, and the full date and time on hover.
-  const time = (x: Comment) => {
-    const at = new Date(x.createdAt)
-    return (
-      <time dateTime={x.createdAt} title={at.toLocaleString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })} className="shrink-0 text-xs whitespace-nowrap text-text-muted tabular-nums">
-        <span aria-hidden="true">· {agoCompact(at)}</span>
-        <span className="sr-only">{relative(new Date(), at)}</span>
-      </time>
-    )
-  }
-  // "edited" after the time once the author has changed the comment, the date of the edit on hover.
-  const edited = (x: Comment) =>
-    x.editedAt && (
-      <span title={`Edited ${new Date(x.editedAt).toLocaleString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })}`} className="shrink-0 text-xs whitespace-nowrap text-text-muted">
-        <span aria-hidden="true">· </span>edited
-      </span>
-    )
   // A top-level comment's number on the drop, the one people, pins, the CLI and agents use (#4); a
   // reply has none. A pinned one is teal with the filled pin after it, as big as the avatar, and the
   // two are one link to the pin on the page; muted once resolved.
@@ -289,17 +253,6 @@ export default function CommentCard({ comment: c, drop, me, highlight, highlight
       </span>
     )
   }
-  const byline = (x: Comment) => (
-    <>
-      <Avatar name={x.author.name} email={x.author.email} userId={x.author.id} src={x.author.id === me.id ? (me.avatarUrl ?? me.picture) : undefined} size={16} />
-      <span className="min-w-0 truncate text-label font-medium text-text" title={nameOf(x.author)}>
-        {shortName(x.author)}
-      </span>
-      {time(x)}
-      {edited(x)}
-      {via(x)}
-    </>
-  )
   const toggle = (x: Comment, emoji: ReactionName, on: boolean) => {
     setPop(on ? { id: x.id, emoji } : null)
     // Taking back the last of a reaction removes its pill, which may hold the focus: React takes it.
@@ -364,7 +317,7 @@ export default function CommentCard({ comment: c, drop, me, highlight, highlight
       <li
         ref={li}
         data-comment-id={c.id}
-        data-highlight={highlight}
+        data-highlight={highlight || ringed !== undefined}
         className="group/cm rounded-md px-2 py-3 text-xs text-text-muted transition-colors duration-200 hover:bg-hover data-[highlight=true]:bg-accent-soft [li+&]:shadow-[0_-1px_0_var(--line)] data-[highlight=true]:shadow-none"
       >
         {/* One row: the line that opens it, its number first so the thread's numbers stand in one
@@ -401,13 +354,13 @@ export default function CommentCard({ comment: c, drop, me, highlight, highlight
     <li
       ref={li}
       data-comment-id={c.id}
-      data-highlight={highlight}
+      data-highlight={highlight || ringed !== undefined}
       className="group/cm relative rounded-md px-2 py-3.5 text-label transition-colors duration-200 data-[highlight=true]:bg-accent-soft [li+&]:shadow-[0_-1px_0_var(--line)] data-[highlight=true]:shadow-none"
     >
       <div className="group/main">
         <div className="flex min-w-0 items-center gap-[7px]">
           {number()}
-          {byline(c)}
+          <Byline comment={c} me={me} />
           {/* The pill and the bar share the row's right end: the bar floats over the pill while it shows. */}
           <div className="relative ml-auto flex shrink-0 items-center gap-1 self-stretch">
             {c.changeRequest && (
@@ -434,7 +387,7 @@ export default function CommentCard({ comment: c, drop, me, highlight, highlight
             )}
           </div>
         </div>
-        {editing === c.id ? editBox(c) : <p className="mt-1.5 whitespace-pre-wrap [overflow-wrap:anywhere]">{bodyOf(c)}</p>}
+        {editing === c.id ? editBox(c) : <p className="mt-1.5 whitespace-pre-wrap [overflow-wrap:anywhere]"><CommentText comment={c} /></p>}
         {pin?.gone && (
           <p className="mt-1.5 flex items-center gap-1.5 text-xs text-text-muted">
             {/* The app's own pin, outlined and faint: the comment was pinned, but its spot is gone. */}
@@ -449,7 +402,7 @@ export default function CommentCard({ comment: c, drop, me, highlight, highlight
           {c.replies.map((r) => (
             <li key={r.id} className="group/rp">
               <div className="flex min-w-0 items-center gap-[7px]">
-                {byline(r)}
+                <Byline comment={r} me={me} />
                 <div className="relative ml-auto flex shrink-0 items-center self-stretch">
                   {editing !== r.id && (
                     <div role="toolbar" aria-label="Reply actions" data-actions className={cn(bar, replyShows)}>
@@ -461,7 +414,7 @@ export default function CommentCard({ comment: c, drop, me, highlight, highlight
                   )}
                 </div>
               </div>
-              {editing === r.id ? editBox(r) : <p className="mt-1.5 whitespace-pre-wrap [overflow-wrap:anywhere]">{bodyOf(r)}</p>}
+              {editing === r.id ? editBox(r) : <p className="mt-1.5 whitespace-pre-wrap [overflow-wrap:anywhere]"><CommentText comment={r} /></p>}
               {reactions(r)}
             </li>
           ))}

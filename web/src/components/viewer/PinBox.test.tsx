@@ -53,7 +53,8 @@ function mount(opts: { settling?: boolean } = {}) {
 test('it is a dialog named "Comment on the page" and takes the focus when it opens', () => {
   server()
   const { dialog, field } = mount()
-  expect(within(dialog).getByRole('form', { name: 'Comment on the page' })).toBeInTheDocument()
+  // One name, on the dialog; the form inside it has none of its own to be read out twice.
+  expect(dialog.querySelector('form')).not.toHaveAttribute('aria-label')
   expect(field).toHaveFocus()
   expect(field).toHaveAttribute('placeholder', 'Comment on "March"')
   // The spot is already chosen, so there is no pin icon here.
@@ -157,4 +158,15 @@ test('when it closes, the focus goes back to where it was', async () => {
   r.unmount()
   expect(before).toHaveFocus()
   before.remove()
+})
+
+test('while the draft is being sent from another box, Send waits', async () => {
+  server()
+  const { draft, field, send } = mount()
+  await userEvent.type(field, 'Wrong month')
+  expect(send).toBeEnabled()
+  act(() => draft().setSending(true))
+  expect(send).toBeDisabled()
+  act(() => draft().setSending(false))
+  expect(send).toBeEnabled()
 })

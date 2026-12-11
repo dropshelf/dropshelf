@@ -23,3 +23,10 @@ test('a drop with no website has no layer', () => {
   const r = renderApp(<Stage drop={{ ...makeDrop('lunch'), currentDeploy: null }} width="desktop" onWidth={() => {}} preview={null} onBackToLive={() => {}} pin={pin} layer={<p>Beside a pin</p>} />)
   expect(r.container.querySelector('[data-stage-layer]')).toBeNull()
 })
+
+test('the toolbar stays above the layer, so nothing drawn beside a pin covers it', () => {
+  const r = renderApp(<Stage drop={{ ...makeDrop('lunch'), currentDeploy: live }} width="desktop" onWidth={() => {}} preview={null} onBackToLive={() => {}} pin={pin} layer={<p>Beside a pin</p>} />)
+  const bar = screen.getByRole('toolbar', { name: 'Drop tools' }).parentElement!
+  expect(bar).toHaveClass('z-20')
+  expect(r.container.querySelector('[data-stage-layer]')).toHaveClass('z-10')
+})

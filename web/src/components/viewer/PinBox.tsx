@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, type FormEvent, type ReactNode } from 'react'
+import { useId, useLayoutEffect, useRef, type FormEvent, type ReactNode } from 'react'
 import type { Anchor } from '../../api/types'
 import { detailOf } from '../../api/client'
 import ChangeRequestToggle from '../drop/ChangeRequestToggle'
@@ -34,13 +34,17 @@ export default function PinBox({ slug, draft, spot, settling, onCancel, onPosted
   const box = useRef<HTMLTextAreaElement>(null)
   const { add, mentions, max, tooLong, canSend, send } = useCommentFields(slug, draft, box)
 
-  useEffect(() => {
+  const root = useRef<HTMLDivElement>(null)
+  // In the layout phase, so the focus is handed back before the box leaves the page and before
+  // anything around it decides where a lost focus should go.
+  useLayoutEffect(() => {
+    const el = root.current
     const before = document.activeElement as HTMLElement | null
     box.current?.focus({ preventScroll: true })
     return () => {
       // Only if the focus was still here: one that has gone elsewhere stays where it went.
       const at = document.activeElement
-      if ((!at || at === document.body) && before?.isConnected) before.focus({ preventScroll: true })
+      if ((!at || at === document.body || el?.contains(at)) && before?.isConnected) before.focus({ preventScroll: true })
     }
   }, [])
 
@@ -52,12 +56,13 @@ export default function PinBox({ slug, draft, spot, settling, onCancel, onPosted
 
   return (
     <div
+      ref={root}
       role="dialog"
       aria-label="Comment on the page"
       data-pin-box=""
       className="w-80 max-w-[calc(100vw-32px)] rounded-card bg-raised text-label text-text shadow-e3"
     >
-      <form aria-label="Comment on the page" onSubmit={submit}>
+      <form onSubmit={submit}>
         <div className="relative">
           <textarea
             id={`${id}-body`}

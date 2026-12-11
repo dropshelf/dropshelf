@@ -862,3 +862,19 @@ test('a reply being typed is kept when the thread is put away without the box be
   await userEvent.click(within(await card()).getByRole('button', { name: /^Reply to/ }))
   expect(within(await card()).getByRole('textbox', { name: /^Reply to/ })).toHaveValue('Half a reply')
 })
+
+test('a reply that lands late does not close the reply box opened since on another comment', async () => {
+  let release = () => {}
+  server({ holdPost: new Promise<void>((r) => (release = r)) })
+  renderApp(<Comments drop={drop} me={me} />)
+  const theirsCard = (await screen.findByText('Theirs')).closest('li')!
+  await userEvent.click(within(theirsCard).getByRole('button', { name: /^Reply to/ }))
+  await userEvent.type(within(theirsCard).getByRole('textbox', { name: /^Reply to/ }), 'On its way')
+  await userEvent.click(within(theirsCard).getByRole('button', { name: 'Post reply' }))
+  const mineCard = screen.getByText('Mine').closest('li')!
+  await userEvent.click(within(mineCard).getByRole('button', { name: /^Reply to/ }))
+  await userEvent.type(within(mineCard).getByRole('textbox', { name: /^Reply to/ }), 'Meanwhile')
+  await act(async () => release())
+  await screen.findByText('On its way')
+  expect(within(screen.getByText('Mine').closest('li')!).getByRole('textbox', { name: /^Reply to/ })).toHaveValue('Meanwhile')
+})

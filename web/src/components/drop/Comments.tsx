@@ -70,12 +70,14 @@ const reducedMotion = () => typeof window !== 'undefined' && !!window.matchMedia
  * component tells it which resolved comments are open, whose pins are drawn too, and stops saying so
  * when it goes.
  */
-export default function Comments({ drop, me, thread, draft, focusBox = false, highlight, highlightKey, aboveList, boxPin, heading = true }: {
+export default function Comments({ drop, me, thread, draft, ring, focusBox = false, highlight, highlightKey, aboveList, boxPin, heading = true }: {
   drop: Drop
   me: User
   thread: Thread
   /** The comment being written and the replies left unfinished, held above so another box can share them. */
   draft: CommentDraft
+  /** The comment whose pin was clicked on the page: marked and scrolled to, without taking the focus. */
+  ring?: { id: string; key: number }
   focusBox?: boolean
   highlight?: string
   /** highlightKey changes each time highlight is asked for, so the same comment can be brought back into view. */
@@ -274,6 +276,7 @@ export default function Comments({ drop, me, thread, draft, focusBox = false, hi
             me={me}
             highlight={c.id === highlight}
             highlightKey={highlightKey}
+            ringed={ring?.id === c.id ? ring.key : undefined}
             pin={pinOf(c)}
             onOpenChange={(on) => openChanged(c.id, on)}
             onReply={() => setReplyTo(c.id)}
@@ -288,7 +291,8 @@ export default function Comments({ drop, me, thread, draft, focusBox = false, hi
                   onChange={(typed) => draft.setReply(c.id, typed)}
                   onClose={(left) => {
                     draft.setReply(c.id, left)
-                    setReplyTo(null)
+                    // Only its own box: a reply that lands late leaves one opened since on another comment.
+                    setReplyTo((open) => (open === c.id ? null : open))
                   }}
                 />
               ) : undefined
@@ -315,8 +319,26 @@ export default function Comments({ drop, me, thread, draft, focusBox = false, hi
  * onChange hears every change, so whoever keeps reply drafts has the text even when the box goes
  * without being closed: the panel shows another tab, or what held the box is taken away. A post that
  * lands after that still empties the draft.
+ *
+ * The card beside a pin shows this box all the time: there Esc closes the card (onEscape), the button
+ * is Send (submitLabel), and it waits while the card has just moved (settling).
  */
-export function ReplyBox({ slug, parent, who, max, draft, onClose, onChange, autoFocus = true }: { slug: string; parent: Comment; who: string; max: number | undefined; draft: string; onClose: (draft: string) => void; onChange?: (text: string) => void; autoFocus?: boolean }) {
+export function ReplyBox({ slug, parent, who, max, draft, onClose, onChange, autoFocus = true, onEscape, settling = false, submitLabel = 'Post reply' }: {
+  slug: string
+  parent: Comment
+  who: string
+  max: number | undefined
+  draft: string
+  onClose: (draft: string) => void
+  onChange?: (text: string) => void
+  autoFocus?: boolean
+  /** Given, Esc is whoever holds the box's to answer, and the box stays as it is. */
+  onEscape?: () => void
+  /** The box has just moved: its button takes no press until it has settled. */
+  settling?: boolean
+  /** The button's name, where the box is not the thread's. */
+  submitLabel?: string
+}) {
   const id = useId()
   const box = useRef<HTMLTextAreaElement>(null)
   const add = useAddComment(slug)
@@ -378,7 +400,7 @@ export function ReplyBox({ slug, parent, who, max, draft, onClose, onChange, aut
   }
   function submit(e: FormEvent) {
     e.preventDefault()
-    if (text === '' || tooLong) return
+    if (text === '' || tooLong || settling || add.isPending) return
     // The promise is heard whether or not the box is still here, unlike a callback given to mutate.
     add.mutateAsync({ body: text, parentId: parent.id, mentions: mentions.ids(text) }).then(
       () => close(''),
@@ -390,7 +412,8 @@ export function ReplyBox({ slug, parent, who, max, draft, onClose, onChange, aut
     if (mentions.onKeyDown(e)) return
     if (e.key === 'Escape') {
       e.stopPropagation()
-      close(body)
+      if (onEscape) onEscape()
+      else close(body)
     }
   }
 
@@ -418,8 +441,8 @@ export function ReplyBox({ slug, parent, who, max, draft, onClose, onChange, aut
           className="block h-9 max-h-[180px] w-full resize-none bg-transparent px-3 py-2 text-label leading-5 text-text outline-none placeholder:text-faint"
         />
         <div className="flex items-center justify-end gap-0.5 px-1.5 pt-1 pb-1.5 shadow-[inset_0_1px_0_var(--line)]">
-          <Tooltip label="Post reply">
-            <Button type="submit" size="icon-sm" aria-label="Post reply" disabled={add.isPending || text === '' || tooLong} className="rounded-full shadow-none [&_svg]:size-[15px]">
+          <Tooltip label={submitLabel}>
+            <Button type="submit" size="icon-sm" aria-label={submitLabel} aria-disabled={settling || undefined} disabled={add.isPending || text === '' || tooLong} className="rounded-full shadow-none [&_svg]:size-[15px]">
               <ArrowUp aria-hidden="true" />
             </Button>
           </Tooltip>

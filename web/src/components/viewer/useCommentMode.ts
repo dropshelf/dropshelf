@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import type { Anchor, Drop, Version } from '../../api/types'
 import type { BoxPin } from '../drop/Comments'
 import type { ThreadPins } from '../drop/useThread'
-import { usePinBridge, type Picked, type Tracked } from './usePinBridge'
+import { usePinBridge, type Picked, type PinBridge, type Tracked } from './usePinBridge'
 
 export type CommentMode = {
   /** Picking a spot on the website: the crosshair and the hint are on. */
@@ -32,6 +32,16 @@ export type CommentMode = {
   wide: boolean
   /** Where the tracked pin is in the frame, for what is drawn beside it. */
   tracked: Tracked | null
+  /** For the card at a pin: the pin the pointer or the keyboard is on, a press on the page, and the focus handed back. */
+  hovered: string | null
+  onPress: PinBridge['onPress']
+  refocus: (id: string) => void
+  /** Hears a pin clicked while the viewport is wide, where a click holds the pin's card open. */
+  onCardClicked: PinBridge['onClicked']
+  /** The comment whose card is open: its pin is the one the frame reports the place of. */
+  setCard: (id: string | null) => void
+  /** Counts the pages the frame has shown: a load or a route change in the page makes it one more. */
+  page: number
 }
 
 const WIDE = '(min-width: 760px)'
@@ -48,7 +58,9 @@ const isWide = () => typeof window === 'undefined' || typeof window.matchMedia !
  * reloads or stops answering, all drop the spot; closing the viewer unmounts it.
  *
  * onClose is the viewer's close, for Esc pressed in the frame with nothing left to step out of;
- * onPinClicked opens the comment of a pin clicked on the website. onAttach hears a spot being
+ * onPinClicked hears a pin clicked on the website, from the keyboard or not, and whether the viewport
+ * is wide: wide, the pin's card is held open beside it (onCardClicked) and the viewer rings the
+ * comment in the thread; under 760px the viewer opens the comment in the sheet. onAttach hears a spot being
  * attached, and whether the viewport is wide: wide, a box opens beside the spot (the frame is asked
  * to report the draft pin's place, and the viewer draws the box there); under 760px the panel is a
  * sheet and the viewer opens it, so its comment box is there to write in. onSpotLost hears a spot
@@ -60,7 +72,7 @@ export function useCommentMode({ frame, drop, slug, preview, onClose, onPinClick
   slug: string
   preview: Version | null
   onClose: () => void
-  onPinClicked: (id: string) => void
+  onPinClicked: (id: string, key: boolean, wide: boolean) => void
   onAttach: (wide: boolean) => void
   onSpotLost?: () => void
 }): CommentMode {
@@ -117,25 +129,37 @@ export function useCommentMode({ frame, drop, slug, preview, onClose, onPinClick
 
   const { setMode, onPicked, onKey, onClicked, onNavigated, setPins, focus, track, path, located, onFrameLoad: bridgeLoad } = bridge
 
-  const [wide, setWide] = useState(isWide)
-  useEffect(() => {
-    if (typeof window.matchMedia !== 'function') return
-    const media = window.matchMedia(WIDE)
-    const heard = () => setWide(media.matches)
-    heard()
-    media.addEventListener('change', heard)
-    return () => media.removeEventListener('change', heard)
-  }, [])
-  // The box beside a spot is placed by the draft pin, which the frame reports while it is asked to.
   const hasSpot = attached !== null
-  useEffect(() => {
-    track(hasSpot && wide ? 'draft' : null)
-  }, [hasSpot, wide, track])
   // Whether a spot is attached as of the last render, for a page change that takes it away.
   const spotNow = useRef(false)
   useLayoutEffect(() => {
     spotNow.current = hasSpot
   }, [hasSpot])
+  const attachedNarrow = useRef(() => {})
+  useLayoutEffect(() => {
+    attachedNarrow.current = () => onAttach(false)
+  }, [onAttach])
+  const [wide, setWide] = useState(isWide)
+  useEffect(() => {
+    if (typeof window.matchMedia !== 'function') return
+    const media = window.matchMedia(WIDE)
+    const heard = () => {
+      setWide(media.matches)
+      // Narrowed with a spot attached: its box at the spot is gone, so the sheet's box is asked for.
+      if (!media.matches && spotNow.current) attachedNarrow.current()
+    }
+    media.addEventListener('change', heard)
+    return () => media.removeEventListener('change', heard)
+  }, [])
+  // What is drawn beside a pin is placed by that pin, which the frame reports while it is asked to:
+  // the pin of the comment whose card is open, or the draft pin for the box at a spot.
+  const [card, setCard] = useState<string | null>(null)
+  const [page, setPage] = useState(0)
+  const cardClick = useRef<((id: string, key: boolean) => void) | null>(null)
+  const onCardClicked = useCallback((fn: ((id: string, key: boolean) => void) | null) => void (cardClick.current = fn), [])
+  useEffect(() => {
+    track(hasSpot && wide ? 'draft' : wide ? card : null)
+  }, [hasSpot, wide, card, track])
   // Whether picking is on as of the last render, for a pick that crosses an M or Esc on its way here.
   const pickingNow = useRef(false)
   useLayoutEffect(() => {
@@ -185,10 +209,15 @@ export function useCommentMode({ frame, drop, slug, preview, onClose, onPinClick
       if (k === 'm') toggle()
       else if (!escape()) onClose()
     })
-    onClicked(onPinClicked)
+    onClicked((id, key) => {
+      const wideNow = isWide()
+      if (wideNow) cardClick.current?.(id, key)
+      onPinClicked(id, key, wideNow)
+    })
     // A route change inside the page (a single-page site) shows another page without a load: the
     // spot belonged to the page that was showing, so it goes, as it does on a load.
     onNavigated(() => {
+      setPage((n) => n + 1)
       if (spotNow.current) onSpotLost?.()
       setPicking(false)
       setAttached(null)
@@ -203,6 +232,7 @@ export function useCommentMode({ frame, drop, slug, preview, onClose, onPinClick
 
   // A reload or a move to another page starts over: whatever was selected is gone with the old page.
   const onFrameLoad = useCallback(() => {
+    setPage((n) => n + 1)
     if (spotNow.current) onSpotLost?.()
     setPicking(false)
     setAttached(null)
@@ -259,6 +289,12 @@ export function useCommentMode({ frame, drop, slug, preview, onClose, onPinClick
     posted,
     wide,
     tracked: bridge.tracked,
+    hovered: bridge.hovered,
+    onPress: bridge.onPress,
+    refocus: bridge.refocus,
+    onCardClicked,
+    setCard,
+    page,
   }
 }
 

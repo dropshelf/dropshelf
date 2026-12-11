@@ -310,3 +310,23 @@ test('comments are flat rows with a hairline between them, open and folded', () 
     expect(card.className).not.toMatch(/(^|\s)(bg-muted|border)(\s|$)/)
   }
 })
+
+test('ringed scrolls and marks the card and does not take the focus', () => {
+  server()
+  const scroll = vi.fn()
+  Element.prototype.scrollIntoView = scroll
+  const r = renderApp(<ul><CommentCard comment={open} drop={drop('owner')} me={arman} highlight={false} onReply={noop} /></ul>)
+  const li = r.container.querySelector('li[data-comment-id="C1"]')!
+  expect(li).toHaveAttribute('data-highlight', 'false')
+  expect(scroll).not.toHaveBeenCalled()
+  r.rerender(<ul><CommentCard comment={open} drop={drop('owner')} me={arman} highlight={false} ringed={1} onReply={noop} /></ul>)
+  expect(li).toHaveAttribute('data-highlight', 'true')
+  expect(scroll).toHaveBeenCalledTimes(1)
+  expect(scroll).toHaveBeenCalledWith({ block: 'nearest' })
+  expect(li.contains(document.activeElement)).toBe(false)
+  // Ringed again, it comes back into view again.
+  r.rerender(<ul><CommentCard comment={open} drop={drop('owner')} me={arman} highlight={false} ringed={2} onReply={noop} /></ul>)
+  expect(scroll).toHaveBeenCalledTimes(2)
+  r.rerender(<ul><CommentCard comment={open} drop={drop('owner')} me={arman} highlight={false} onReply={noop} /></ul>)
+  expect(li).toHaveAttribute('data-highlight', 'false')
+})

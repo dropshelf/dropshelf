@@ -39,6 +39,8 @@ export default function PinLayer({ frame, tracked, holdOutOfView, children }: {
 
   const rect = tracked?.rect ?? null
   const shown = rect !== null && (tracked!.inView || holdOutOfView)
+  // What was measured belongs to the last showing: the next one measures before it is seen.
+  if (!shown && measured) setMeasured(null)
 
   // Measured before the first paint, so the child is never seen at the wrong place, and again when
   // the frame, the stage or the child changes size, and when anything scrolls or the window resizes.
@@ -92,9 +94,11 @@ export default function PinLayer({ frame, tracked, holdOutOfView, children }: {
       <div
         ref={box}
         data-side={at?.side ?? 'below-right'}
-        className="pointer-events-auto absolute"
-        // Until it is measured it is laid out, to be measured, and not seen.
-        style={at ? { left: at.left, top: at.top } : { left: 0, top: 0, visibility: 'hidden' }}
+        // Its own width wherever it is: an absolute box near the right edge would otherwise shrink to fit.
+        className="pointer-events-auto absolute w-max"
+        // Until it is measured it is laid out, to be measured, and not seen. Not hidden: what it holds
+        // may take the focus as it mounts, and a hidden element cannot.
+        style={at ? { left: at.left, top: at.top } : { left: 0, top: 0, opacity: 0, pointerEvents: 'none' }}
       >
         {children({ side: at?.side ?? 'below-right', settling })}
       </div>

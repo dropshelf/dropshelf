@@ -22,11 +22,11 @@ afterEach(() => {
   vi.useRealTimers()
 })
 
-function Harness({ tracked, hold = false }: { tracked: Tracked | null; hold?: boolean }) {
+function Harness({ tracked, hold = false, noFrame = false }: { tracked: Tracked | null; hold?: boolean; noFrame?: boolean }) {
   const frame = useRef<HTMLIFrameElement>(null)
   return (
     <div data-testid="scroller">
-      <iframe ref={frame} title="page" />
+      {!noFrame && <iframe ref={frame} title="page" />}
       <PinLayer frame={frame} tracked={tracked} holdOutOfView={hold}>
         {(at) => (
           <p data-testid="child" data-settling={String(at.settling)}>
@@ -109,4 +109,27 @@ test('settling is true for 300 ms after a jump', () => {
   expect(settling()).toBe('true')
   act(() => void vi.advanceTimersByTime(100))
   expect(settling()).toBe('false')
+})
+
+test('until it is placed the child is unseen but can take the focus, and takes no press', () => {
+  // With nothing to measure against, it stays as it is before its first placement.
+  render(<Harness tracked={at(100, 100)} noFrame />)
+  const box = screen.getByTestId('child').parentElement!
+  // A hidden element cannot be focused, and what the layer holds focuses itself as it mounts.
+  expect(box.style.visibility).not.toBe('hidden')
+  expect(box.style.opacity).toBe('0')
+  expect(box.style.pointerEvents).toBe('none')
+})
+
+test('the child keeps its own width wherever it is placed', () => {
+  render(<Harness tracked={at(900, 100)} />)
+  expect(screen.getByTestId('child').parentElement).toHaveClass('w-max')
+})
+
+test('coming back after its pin was gone is not a jump', () => {
+  vi.useFakeTimers()
+  const r = render(<Harness tracked={at(100, 100)} />)
+  r.rerender(<Harness tracked={{ id: 'C1', rect: null, inView: false }} />)
+  r.rerender(<Harness tracked={at(700, 400)} />)
+  expect(screen.getByTestId('child').dataset.settling).toBe('false')
 })

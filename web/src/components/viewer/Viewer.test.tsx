@@ -15,7 +15,12 @@ const bridge = vi.hoisted(() => ({
   modes: [] as boolean[],
   picked: null as ((p: Picked) => void) | null,
   key: null as ((k: PinKey) => void) | null,
-  clicked: null as ((id: string) => void) | null,
+  clicked: null as ((id: string, key?: boolean) => void) | null,
+  press: null as (() => void) | null,
+  hover: (() => {}) as (id: string | null) => void,
+  bump: () => {},
+  inView: true,
+  refocused: [] as string[],
   navigated: null as (() => void) | null,
   pins: [] as { id: string; resolved: boolean }[][],
   tracks: [] as (string | null)[],
@@ -25,13 +30,13 @@ vi.mock('./usePinBridge', async () => {
   const { useCallback, useState } = await import('react')
   const fns = {
     highlight: () => {},
-    refocus: () => {},
-    onPress: () => {},
+    refocus: (id: string) => void bridge.refocused.push(id),
+    onPress: (fn: (() => void) | null) => void (bridge.press = fn),
     setMode: (on: boolean) => bridge.modes.push(on),
     setPins: (p: { id: string; resolved: boolean }[]) => void bridge.pins.push(p),
     focus: () => {},
     onPicked: (fn: ((p: Picked) => void) | null) => void (bridge.picked = fn),
-    onClicked: (fn: ((id: string) => void) | null) => void (bridge.clicked = fn),
+    onClicked: (fn: ((id: string, key?: boolean) => void) | null) => void (bridge.clicked = fn),
     onKey: (fn: ((k: PinKey) => void) | null) => void (bridge.key = fn),
     onNavigated: (fn: (() => void) | null) => void (bridge.navigated = fn),
     onFrameLoad: () => {},
@@ -45,7 +50,11 @@ vi.mock('./usePinBridge', async () => {
         bridge.tracks.push(v)
         setId(v)
       }, [])
-      return { ...fns, track, tracked: enabled && id ? { id, rect: bridge.rect, inView: true } : null, hovered: null, available: enabled ? bridge.available : false, path: '/', located }
+      const [hovered, setHovered] = useState<string | null>(null)
+      const [, setN] = useState(0)
+      bridge.hover = setHovered
+      bridge.bump = () => setN((n) => n + 1)
+      return { ...fns, track, tracked: enabled && id ? { id, rect: bridge.rect, inView: bridge.inView } : null, hovered, available: enabled ? bridge.available : false, path: '/', located }
     },
   }
 })
@@ -74,6 +83,8 @@ afterEach(() => {
   bridge.modes = []
   bridge.pins = []
   bridge.tracks = []
+  bridge.refocused = []
+  bridge.inView = true
 })
 
 const alice = { id: me.id, email: me.email, name: me.name }
@@ -1009,7 +1020,8 @@ describe('comment on page', () => {
     const card = (await within(d).findByText('Make March blue')).closest('li')!
     expect(card).toHaveAttribute('data-highlight', 'false')
     act(() => bridge.clicked?.('C1'))
-    await waitFor(() => expect(within(d).getByText('Make March blue').closest('li')).toHaveAttribute('data-highlight', 'true'))
+    // The pin's card shows the same words beside the pin, so the thread's own card is looked at.
+    await waitFor(() => expect(card).toHaveAttribute('data-highlight', 'true'))
   })
 
   test('a chip for a page that never answers brings the frame back and says the spot is gone', async () => {
@@ -1418,6 +1430,39 @@ describe('the box at the spot', () => {
     expect(within(d).getByRole('textbox', { name: 'Your comment' })).toHaveAttribute('placeholder', 'Comment on "April"')
   })
 
+  test('one comment is sent once: while the box at the spot is sending, the sidebar cannot post it too', async () => {
+    let land = () => {}
+    const calls = server({ holdPost: new Promise<void>((r) => (land = r)) })
+    mount()
+    const d = await dialog()
+    await userEvent.keyboard('m')
+    pick()
+    const box = await boxAt(d)
+    await userEvent.type(within(box).getByRole('textbox', { name: 'Your comment' }), 'Only once')
+    await userEvent.click(within(box).getByRole('button', { name: 'Send' }))
+    const post = within(d).getByRole('button', { name: 'Post' })
+    expect(post).toBeDisabled()
+    await userEvent.click(post)
+    await act(async () => land())
+    await noBox(d)
+    expect(calls.filter((c) => c.method === 'POST' && c.url === '/api/v1/drops/lunch/comments')).toHaveLength(1)
+  })
+
+  test('crossing below 760px with a box open and the panel closed opens the sheet, so the text and the spot are seen', async () => {
+    const resize = viewport(true)
+    server()
+    mount()
+    const d = await dialog()
+    await closePanel(d)
+    await userEvent.keyboard('m')
+    pick()
+    await userEvent.type(within(await boxAt(d)).getByRole('textbox', { name: 'Your comment' }), 'Still here')
+    resize(false)
+    await noBox(d)
+    expect(await within(d).findByRole('textbox', { name: 'Add a comment' })).toHaveValue('Still here')
+    expect(within(d).getByRole('button', { name: 'Remove the spot' })).toBeInTheDocument()
+  })
+
   test('no box while the frame has not said where the draft pin is', async () => {
     bridge.rect = null
     server()
@@ -1428,5 +1473,206 @@ describe('the box at the spot', () => {
     expect(await within(d).findByRole('button', { name: 'Remove the spot' })).toBeInTheDocument()
     expect(within(d).queryByRole('dialog', { name: 'Comment on the page' })).not.toBeInTheDocument()
     bridge.rect = { left: 10, top: 10, width: 26, height: 26 }
+  })
+})
+
+describe('the card at a pin', () => {
+  const pinned = { id: 'C1', author: { id: 'Z', email: 'zed@example.com', name: 'Zed' }, body: 'Make March blue', createdAt: new Date().toISOString(), parentId: null, replies: [], mentions: [], reactions: [], version: 3, resolved: null, via: null, anchor: march, number: 1, changeRequest: false, editedAt: null }
+  const cardOf = (d: HTMLElement) => within(d).findByRole('dialog', { name: 'Comment 1 from Zed' })
+  const noCard = (d: HTMLElement) => waitFor(() => expect(within(d).queryByRole('dialog', { name: 'Comment 1 from Zed' })).not.toBeInTheDocument())
+  const settle = (ms: number) => act(() => new Promise<void>((r) => setTimeout(r, ms)))
+  const closePanel = async (d: HTMLElement) => {
+    await within(d).findByText('Make March blue')
+    await userEvent.keyboard('p')
+    await waitFor(() => expect(within(d).queryByRole('textbox', { name: 'Add a comment' })).not.toBeInTheDocument())
+  }
+  const lastTrack = () => bridge.tracks[bridge.tracks.length - 1]
+  // The thread is read, and its pins sent to the frame, before a pin can be hovered.
+  const ready = () => waitFor(() => expect(bridge.pins[bridge.pins.length - 1]?.map((p) => p.id)).toEqual(['C1']))
+
+  test('hovering a pin opens its card with the panel closed', async () => {
+    server({ comments: [pinned] })
+    mount()
+    const d = await dialog()
+    await closePanel(d)
+    await ready()
+    act(() => bridge.hover('C1'))
+    expect(within(d).queryByRole('dialog', { name: 'Comment 1 from Zed' })).not.toBeInTheDocument()
+    const card = await cardOf(d)
+    expect(within(card).getByText('Make March blue')).toBeInTheDocument()
+    // The card is placed by its pin, which the frame is asked to report.
+    expect(lastTrack()).toBe('C1')
+    expect(within(d).queryByRole('textbox', { name: 'Add a comment' })).not.toBeInTheDocument()
+    // The pointer gone from both, it closes and the frame stops reporting.
+    act(() => bridge.hover(null))
+    await noCard(d)
+    expect(lastTrack()).toBeNull()
+  })
+
+  test('a tap on a pin opens its card held open', async () => {
+    server({ comments: [pinned] })
+    mount()
+    const d = await dialog()
+    await closePanel(d)
+    await ready()
+    act(() => bridge.clicked?.('C1', false))
+    const card = await cardOf(d)
+    await settle(400)
+    expect(card).toBeInTheDocument()
+    // A mouse or touch press does not move the keyboard's focus.
+    expect(card.contains(document.activeElement)).toBe(false)
+    // A press on the page closes it.
+    act(() => bridge.press?.())
+    await noCard(d)
+  })
+
+  test('a pin pressed from the keyboard puts the focus in the reply box, and Esc hands it back to the pin', async () => {
+    server({ comments: [pinned] })
+    mount()
+    const d = await dialog()
+    await closePanel(d)
+    await ready()
+    act(() => bridge.clicked?.('C1', true))
+    const card = await cardOf(d)
+    await waitFor(() => expect(within(card).getByRole('textbox', { name: 'Reply to Zed' })).toHaveFocus())
+    await userEvent.keyboard('{Escape}')
+    await noCard(d)
+    expect(bridge.refocused).toEqual(['C1'])
+    // The viewer itself stays open, and the pin's focus does not open the card again.
+    act(() => bridge.hover('C1'))
+    await settle(300)
+    expect(d).toBeInTheDocument()
+    expect(within(d).queryByRole('dialog', { name: 'Comment 1 from Zed' })).not.toBeInTheDocument()
+  })
+
+  test('Esc pressed in the frame closes the card before the viewer', async () => {
+    server({ comments: [pinned] })
+    mount()
+    const d = await dialog()
+    await ready()
+    act(() => bridge.clicked?.('C1', false))
+    await cardOf(d)
+    act(() => bridge.key?.('Escape'))
+    await noCard(d)
+    expect(d).toBeInTheDocument()
+  })
+
+  test('a click on a pin rings the comment in a panel open on Comments, without moving the focus, and leaves a panel on Versions alone', async () => {
+    const scroll = vi.fn()
+    Element.prototype.scrollIntoView = scroll
+    server({ comments: [pinned] })
+    mount()
+    const d = await dialog()
+    const li = (await within(d).findByText('Make March blue')).closest('li')!
+    await ready()
+    const before = document.activeElement
+    act(() => bridge.clicked?.('C1', false))
+    await cardOf(d)
+    await waitFor(() => expect(li).toHaveAttribute('data-highlight', 'true'))
+    expect(scroll).toHaveBeenCalledWith({ block: 'nearest' })
+    expect(document.activeElement).toBe(before)
+    expect(window.location.hash).toBe('')
+    // The ring goes with the card.
+    act(() => bridge.press?.())
+    await noCard(d)
+    expect(li).toHaveAttribute('data-highlight', 'false')
+    // On Versions the panel stays where it is.
+    await userEvent.click(within(d).getByRole('tab', { name: /Versions/ }))
+    act(() => bridge.clicked?.('C1', false))
+    await cardOf(d)
+    expect(within(d).getByRole('tab', { name: /Versions/ })).toHaveAttribute('aria-selected', 'true')
+    delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView
+  })
+
+  test('a click on a pin does not open a closed panel', async () => {
+    server({ comments: [pinned] })
+    mount()
+    const d = await dialog()
+    await closePanel(d)
+    await ready()
+    act(() => bridge.clicked?.('C1', false))
+    await cardOf(d)
+    await settle(100)
+    expect(within(d).queryByRole('textbox', { name: 'Add a comment' })).not.toBeInTheDocument()
+  })
+
+  test('under 760px a tap on a pin opens its comment in the sheet, and no card', async () => {
+    viewport(false)
+    server({ comments: [pinned] })
+    mount()
+    const d = await dialog()
+    await closePanel(d)
+    await ready()
+    act(() => bridge.clicked?.('C1', false))
+    await waitFor(() => expect(within(d).getByText('Make March blue').closest('li')).toHaveAttribute('data-highlight', 'true'))
+    expect(within(d).queryByRole('dialog', { name: 'Comment 1 from Zed' })).not.toBeInTheDocument()
+    act(() => bridge.hover('C1'))
+    await settle(250)
+    expect(within(d).queryByRole('dialog', { name: 'Comment 1 from Zed' })).not.toBeInTheDocument()
+  })
+
+  test('Show in comments opens the panel at the comment', async () => {
+    server({ comments: [pinned] })
+    mount()
+    const d = await dialog()
+    await closePanel(d)
+    await ready()
+    act(() => bridge.clicked?.('C1', false))
+    await userEvent.click(within(await cardOf(d)).getByRole('button', { name: 'Show in comments' }))
+    await noCard(d)
+    await waitFor(() => expect(within(d).getByText('Make March blue').closest('li')).toHaveAttribute('data-highlight', 'true'))
+  })
+
+  test('no card opens while picking or while a box is open', async () => {
+    server({ comments: [pinned] })
+    mount()
+    const d = await dialog()
+    await ready()
+    await userEvent.keyboard('m')
+    act(() => bridge.hover('C1'))
+    await settle(250)
+    expect(within(d).queryByRole('dialog', { name: 'Comment 1 from Zed' })).not.toBeInTheDocument()
+    act(() => bridge.picked?.({ anchor: { ...march, selector: '#april', text: 'April' }, at: { left: 10, top: 20 } }))
+    await within(d).findByRole('dialog', { name: 'Comment on the page' })
+    act(() => bridge.hover(null))
+    act(() => bridge.hover('C1'))
+    act(() => bridge.clicked?.('C1', false))
+    await settle(250)
+    expect(within(d).queryByRole('dialog', { name: 'Comment 1 from Zed' })).not.toBeInTheDocument()
+    expect(lastTrack()).toBe('draft')
+  })
+
+  test('a page change closes the card and keeps a reply being typed', async () => {
+    server({ comments: [pinned] })
+    mount()
+    const d = await dialog()
+    await ready()
+    act(() => bridge.clicked?.('C1', true))
+    await userEvent.type(within(await cardOf(d)).getByRole('textbox', { name: 'Reply to Zed' }), 'Half a reply')
+    act(() => bridge.navigated?.())
+    await noCard(d)
+    // The thread's reply box for that comment has it.
+    const li = within(d).getByText('Make March blue').closest('li')!
+    await userEvent.click(within(li).getByRole('button', { name: 'Reply to Zed' }))
+    expect(within(li).getByRole('textbox', { name: 'Reply to Zed' })).toHaveValue('Half a reply')
+  })
+
+  test("the pin scrolled out of view closes a card with no text, and holds one with text at the frame's edge", async () => {
+    server({ comments: [pinned] })
+    mount()
+    const d = await dialog()
+    await ready()
+    act(() => bridge.clicked?.('C1', false))
+    await cardOf(d)
+    bridge.inView = false
+    act(() => bridge.bump())
+    await noCard(d)
+    bridge.inView = true
+    act(() => bridge.clicked?.('C1', true))
+    await userEvent.type(within(await cardOf(d)).getByRole('textbox', { name: 'Reply to Zed' }), 'Do not lose me')
+    bridge.inView = false
+    act(() => bridge.bump())
+    await settle(350)
+    expect(within(await cardOf(d)).getByRole('textbox', { name: 'Reply to Zed' })).toHaveValue('Do not lose me')
   })
 })

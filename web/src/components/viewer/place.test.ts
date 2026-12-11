@@ -59,3 +59,15 @@ test('jumped is false for 24 and true for 25', () => {
   expect(jumped({ left: 0, top: 0 }, { left: 25, top: 0 })).toBe(true)
   expect(jumped({ left: 0, top: 0 }, { left: 0, top: -25 })).toBe(true)
 })
+
+test('where it fits neither above nor below, it takes the side with more room and says so', () => {
+  // A tall card: 350 of room below the pin, 308 above. Below, held to the stage's bottom.
+  const tall = { width: 360, height: 420 }
+  expect(place(pin(100, 300), frame, stage, tall)).toEqual({ left: 150, top: 700 - 420, side: 'below-right' })
+  // Lower down there is more room above.
+  expect(place(pin(100, 400), frame, stage, tall)).toEqual({ left: 150, top: 0, side: 'above-right' })
+  // The same across: a wide box beside a pin in the middle goes where there is more room.
+  const wide = { width: 600, height: 200 }
+  expect(place(pin(400, 100), frame, stage, wide).side).toBe('below-right')
+  expect(place(pin(600, 100), frame, stage, wide).side).toBe('below-left')
+})

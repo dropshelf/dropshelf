@@ -1,6 +1,6 @@
 import * as RD from '@radix-ui/react-dialog'
 import { X } from 'lucide-react'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router'
 import { ApiError, detailOf } from '../../api/client'
 import { useDrop, useDropVersions } from '../../api/queries'
@@ -24,6 +24,8 @@ import { useCommentMode } from './useCommentMode'
 import { useThread } from '../drop/useThread'
 import { useCommentDraft } from '../drop/useCommentDraft'
 import PinBox from './PinBox'
+import PinCard from './PinCard'
+import { usePinCard, type PinCardApi } from './usePinCard'
 import PinLayer from './PinLayer'
 import ViewerHeader from './ViewerHeader'
 import type { OpenWhere } from '../drops/state'
@@ -148,9 +150,58 @@ export default function Viewer({ slug, order, page, me, instance }: { slug: stri
   // A spot that went with its page leaves its text in the draft; the panel opens so it is seen kept.
   const hasText = draft.body.trim() !== ''
   const onSpotLost = useCallback(() => void (hasText && openPanel()), [hasText, openPanel])
-  const comments = useCommentMode({ frame, drop: drop.data, slug, preview, onClose: close, onPinClicked: openComment, onAttach, onSpotLost })
+  // A pin clicked on the page. Wide, its card is held open beside it, and the comment is ringed in the
+  // thread when the panel shows it: the panel is not opened, and the focus stays where it is. Under
+  // 760px there is no card, and the comment opens in the sheet.
+  const [ring, setRing] = useState<{ id: string; key: number } | null>(null)
+  const ringable = panel && tab === 'comments'
+  const onPinClicked = useCallback(
+    (id: string, _key: boolean, wide: boolean) => {
+      if (!wide) openComment(id)
+      else if (ringable) setRing((r) => ({ id, key: (r?.key ?? 0) + 1 }))
+    },
+    [openComment, ringable],
+  )
+  // Esc pressed in the page closes the pin's card first, and hands the focus back to the pin.
+  const cardApi = useRef<PinCardApi | null>(null)
+  const closeFromFrame = useCallback(() => {
+    const c = cardApi.current
+    if (c?.id) c.close({ refocus: true })
+    else close()
+  }, [close])
+  const comments = useCommentMode({ frame, drop: drop.data, slug, preview, onClose: closeFromFrame, onPinClicked, onAttach, onSpotLost })
   // The thread and its pins are held here, above the panel, so pins stay on the page while it is closed.
   const thread = useThread(slug, comments.pins)
+  // The card beside a pin: none while a spot is being picked or written at, in a preview, or under 760px.
+  const replies = draft.replies
+  const hasReply = useCallback((id: string) => (replies[id] ?? '').trim() !== '', [replies])
+  const card = usePinCard({
+    enabled: comments.canPin && comments.wide && !comments.picking && !comments.spot,
+    hovered: comments.hovered,
+    hasText: hasReply,
+    onPage: thread.onPage,
+    onClicked: comments.onCardClicked,
+    onPress: comments.onPress,
+    refocus: comments.refocus,
+  })
+  useLayoutEffect(() => {
+    cardApi.current = card
+  })
+  const { setCard, page: framePage } = comments
+  const cardId = card.id
+  const closeCard = card.close
+  useEffect(() => setCard(cardId), [cardId, setCard])
+  // Another page of the drop closes the card; a reply being typed stays in the draft.
+  useEffect(() => closeCard(), [framePage, closeCard])
+  const cardComment = cardId ? thread.byId(cardId) : undefined
+  const cardTracked = cardId && comments.tracked?.id === cardId ? comments.tracked : null
+  const cardText = cardId ? hasReply(cardId) : false
+  // Its pin scrolled out of view: the card goes, unless a reply is being written in it, which holds
+  // it at the frame's edge.
+  const cardOut = cardTracked !== null && cardTracked.rect !== null && !cardTracked.inView
+  useEffect(() => {
+    if (cardOut && !cardText) closeCard()
+  }, [cardOut, cardText, closeCard])
 
 
   const opts = { within: content }
@@ -242,6 +293,11 @@ export default function Viewer({ slug, order, page, me, instance }: { slug: stri
             // A control that handles Escape itself (the reply box) keeps it; the modal stays.
             if ((e.target as HTMLElement | null)?.closest?.('[data-escape-stays]')) e.preventDefault()
             else if (comments.escape()) e.preventDefault()
+            else if (card.id) {
+              // The card at a pin closes before the viewer, and its pin takes the focus back.
+              e.preventDefault()
+              card.close({ refocus: true })
+            }
           }}
           // Closing gives the focus back to the card or row that opened the viewer, which is still on
           // the page behind it; the arrows may have moved to another drop, so it is found by address
@@ -341,6 +397,26 @@ export default function Viewer({ slug, order, page, me, instance }: { slug: stri
                       <PinLayer frame={frame} tracked={comments.tracked?.id === 'draft' ? comments.tracked : null} holdOutOfView>
                         {({ settling }) => <PinBox slug={slug} draft={draft} spot={comments.spot!} settling={settling} onCancel={comments.clearSpot} onPosted={comments.posted} />}
                       </PinLayer>
+                    ) : cardComment ? (
+                      <PinLayer frame={frame} tracked={cardTracked} holdOutOfView={cardText}>
+                        {({ settling }) => (
+                          <PinCard
+                            key={cardComment.id}
+                            comment={cardComment}
+                            drop={drop.data!}
+                            me={me}
+                            draft={draft}
+                            focusReply={card.focusReply}
+                            settling={settling}
+                            rootProps={card.cardProps}
+                            onClose={card.close}
+                            onShow={() => {
+                              card.close()
+                              openComment(cardComment.id)
+                            }}
+                          />
+                        )}
+                      </PinLayer>
                     ) : undefined
                   }
                   onFrameLoad={comments.onFrameLoad}
@@ -378,6 +454,7 @@ export default function Viewer({ slug, order, page, me, instance }: { slug: stri
                       onPreview={setPreview}
                       boxPin={comments.boxPin}
                       thread={thread}
+                      ring={ring && card.id === ring.id ? ring : undefined}
                       draft={draft}
                       onDeleted={close}
                       onRenamed={(next) => void navigate(`/drops/${encodeURIComponent(next)}#settings`, { state: { page }, replace: true })}

@@ -23,16 +23,19 @@ export function useCommentFields(slug: string, draft: CommentDraft, box: RefObje
   // Trimmed before it is counted, because the server trims before it counts.
   const text = draft.body.trim()
   const tooLong = max !== undefined && byteLength(text) > max
-  const canSend = !add.isPending && text !== '' && !tooLong
+  // Sending is the draft's, not this box's: the other box shows the same words and must not post them too.
+  const canSend = !draft.sending && text !== '' && !tooLong
   function send(anchor: Anchor | undefined, posted?: (anchor: Anchor | undefined) => void) {
-    if (text === '' || tooLong || add.isPending) return
+    if (!canSend) return
+    draft.setSending(true)
     add.mutateAsync({ body: text, changeRequest: draft.changeRequest, anchor, mentions: mentions.ids(text) }).then(
       () => {
+        draft.setSending(false)
         draft.clear(text)
         posted?.(anchor)
       },
       // The box says why, from the mutation's own error.
-      () => {},
+      () => draft.setSending(false),
     )
   }
   return { add, mentions, max, text, tooLong, canSend, send }

@@ -20,6 +20,9 @@ export type CommentDraft = {
    * clears only if the draft still holds it, so what was typed while the post was sending is kept.
    */
   clear: (sent?: string) => void
+  /** The draft is being posted, from whichever box: no box sends it again meanwhile. */
+  sending: boolean
+  setSending: (v: boolean) => void
   /** Replies typed and left, by the comment they answer. */
   replies: Record<string, string>
   setReply: (commentId: string, text: string) => void
@@ -36,6 +39,7 @@ export function useCommentDraft(slug: string): CommentDraft {
   const [changeRequest, setChangeRequest] = useState(false)
   const [picked, setPicked] = useState<PickedPerson[]>([])
   const [replies, setReplies] = useState<Record<string, string>>({})
+  const [sending, setSending] = useState(false)
   const clear = useCallback(
     (sent?: string) => {
       if (sent !== undefined && now.current.trim() !== sent) return
@@ -52,7 +56,8 @@ export function useCommentDraft(slug: string): CommentDraft {
     setBody('')
     setChangeRequest(false)
     setPicked([])
+    setSending(false)
     setReplies({})
   }
-  return useMemo(() => ({ body, setBody, changeRequest, setChangeRequest, picked, setPicked, clear, replies, setReply }), [body, changeRequest, picked, clear, replies, setReply])
+  return useMemo(() => ({ body, setBody, changeRequest, setChangeRequest, picked, setPicked, clear, sending, setSending, replies, setReply }), [body, changeRequest, picked, clear, sending, replies, setReply])
 }
