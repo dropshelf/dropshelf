@@ -40,7 +40,8 @@ dash.pins = (pins) => dash.send({ type: 'od:pins', pins })
 dash.focus = (id) => dash.send({ type: 'od:focus', id })
 dash.highlight = (id) => dash.send({ type: 'od:highlight', id })
 dash.track = (id) => dash.send({ type: 'od:track', id })
-dash.refocus = (id) => dash.send({ type: 'od:refocus', id })
+// The viewer gives the frame the focus first, so the marker's focus is the keyboard's own.
+dash.refocus = (id) => { f.focus(); dash.send({ type: 'od:refocus', id }) }
 dash.width = (px) => { document.getElementById('wrap').style.width = px + 'px' }
 </script>
 </body></html>

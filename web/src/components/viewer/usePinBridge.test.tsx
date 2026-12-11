@@ -35,6 +35,8 @@ function from(data: unknown, { source = frame.contentWindow, origin = DROP }: { 
   act(() => {
     window.dispatchEvent(new MessageEvent('message', { data, origin, source }))
   })
+  // A box is taken up on the next animation frame, however many arrive before it.
+  if ((data as { type?: string } | null)?.type === 'od:rect') act(() => void vi.advanceTimersByTime(20))
 }
 
 test('available becomes true on od:ready and false after 2 seconds of silence', () => {
@@ -75,6 +77,7 @@ test('od:picked, od:clicked, od:key, od:navigated and od:located reach the viewe
   const anchor = { path: '/', selector: '#march', tag: 'p', text: 'March', box: { x: 0, y: 1, w: 1, h: 1 }, width: 900 }
   from({ type: 'od:picked', anchor, at: { left: 10, top: 20 } })
   expect(picked).toHaveBeenCalledWith({ anchor, at: { left: 10, top: 20 } })
+  act(() => r.result.current.setPins([{ id: 'C1', number: 1, resolved: false, selector: '#march', tag: 'p', text: 'March' }]))
   from({ type: 'od:clicked', id: 'C1' })
   expect(clicked).toHaveBeenCalledWith('C1', false)
   from({ type: 'od:key', key: 'm' })
@@ -235,8 +238,11 @@ test('od:rect with a number that is not finite is dropped', () => {
 test('a box outside the frame is clamped to it', () => {
   const r = withPins()
   act(() => r.result.current.track('a'))
-  from({ type: 'od:rect', id: 'a', rect: { left: 1e9, top: -1e9, width: 5000, height: -3 }, inView: 'yes' })
-  expect(r.result.current.tracked).toEqual({ id: 'a', rect: { left: 800, top: 0, width: 200, height: 0 }, inView: true })
+  // In view is the frame's word and the box's both: a box held at the frame's edge is outside it.
+  from({ type: 'od:rect', id: 'a', rect: { left: 1e9, top: -1e9, width: 5000, height: -3 }, inView: true })
+  expect(r.result.current.tracked).toEqual({ id: 'a', rect: { left: 800, top: 0, width: 200, height: 0 }, inView: false })
+  from({ type: 'od:rect', id: 'a', rect: box, inView: 'yes' })
+  expect(r.result.current.tracked).toEqual({ id: 'a', rect: box, inView: false })
   from({ type: 'od:rect', id: 'a', rect: { left: -500, top: 900, width: 26, height: 26 }, inView: false })
   expect(r.result.current.tracked).toEqual({ id: 'a', rect: { left: -26, top: 600, width: 26, height: 26 }, inView: false })
 })
@@ -285,6 +291,11 @@ test('od:clicked passes key, false when it is absent', () => {
   from({ type: 'od:clicked', id: 'a' })
   from({ type: 'od:clicked', id: 'a', key: 'yes' })
   expect(clicked.mock.calls).toEqual([['a', true], ['a', false], ['a', false]])
+  // Only a pin the viewer sent can be clicked.
+  from({ type: 'od:clicked', id: 'zz', key: true })
+  from({ type: 'od:clicked', key: true })
+  from({ type: 'od:clicked', id: 7 })
+  expect(clicked).toHaveBeenCalledTimes(3)
 })
 
 test('od:press calls the handler only while tracking', () => {
@@ -358,4 +369,55 @@ test('a flood of the same od:rect or od:hover changes nothing after the first', 
     from({ type: 'od:hover', id: 'a' })
   }
   expect(r.result.current.tracked).toBe(tracked)
+})
+
+test('many boxes in one animation frame are one change, the last', () => {
+  const r = withPins()
+  act(() => r.result.current.track('a'))
+  const seen: unknown[] = []
+  const note = () => {
+    if (seen[seen.length - 1] !== r.result.current.tracked) seen.push(r.result.current.tracked)
+  }
+  note()
+  act(() => {
+    for (let i = 0; i < 50; i++) window.dispatchEvent(new MessageEvent('message', { data: { type: 'od:rect', id: 'a', rect: { ...box, top: i }, inView: true }, origin: DROP, source: frame.contentWindow }))
+  })
+  note()
+  expect(r.result.current.tracked).toBeNull()
+  act(() => void vi.advanceTimersByTime(20))
+  note()
+  expect(seen).toEqual([null, { id: 'a', rect: { ...box, top: 49 }, inView: true }])
+})
+
+test('a box waiting for its frame is dropped by track(null), a reload and a page change', () => {
+  const r = withPins()
+  const send = () => act(() => void window.dispatchEvent(new MessageEvent('message', { data: { type: 'od:rect', id: 'a', rect: box, inView: true }, origin: DROP, source: frame.contentWindow })))
+  for (const drop of [() => r.result.current.track(null), () => r.result.current.onFrameLoad(), () => from({ type: 'od:navigated', path: '/x' })]) {
+    act(() => r.result.current.track('a'))
+    send()
+    act(() => drop())
+    act(() => void vi.advanceTimersByTime(20))
+    expect(r.result.current.tracked).toBeNull()
+  }
+})
+
+test('what is tracked stays tracked through a new pick and new pins: only track changes it', () => {
+  const r = withPins()
+  act(() => r.result.current.track('draft'))
+  act(() => {
+    r.result.current.setMode(true)
+    r.result.current.setPins([pin('b')])
+  })
+  from({ type: 'od:rect', id: 'draft', rect: box, inView: true })
+  expect(r.result.current.tracked).toEqual({ id: 'draft', rect: box, inView: true })
+})
+
+test('refocus gives the frame the focus before it asks, so the marker takes it', () => {
+  const r = withPins()
+  const button = document.body.appendChild(document.createElement('button'))
+  button.focus()
+  act(() => r.result.current.refocus('b'))
+  expect(document.activeElement).toBe(frame)
+  expect(sent).toEqual([{ type: 'od:refocus', id: 'b' }])
+  button.remove()
 })

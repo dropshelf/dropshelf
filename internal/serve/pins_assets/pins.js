@@ -198,13 +198,17 @@
   // ---- where a marker is (the dashboard draws beside it) ----
   // The dashboard may track one marker, or the draft pin as 'draft'. It is told the marker's box in
   // this frame's viewport, and whether any of it is in view, once and then whenever either changes;
-  // a marker that is not drawn has no box. Growing when emphasised does not change the box.
+  // a marker that is not drawn has no box, and is reported again when it is drawn. Growing when
+  // emphasised does not change the box. Only the dashboard says what is tracked: it stays tracked
+  // through new pins and a new pick, and ends with od:track or when the page changes.
   let tracked = null
   let lastRect = ''
+  let trackedMoves = false // the tracked marker is on a fixed or sticky element, measured every frame
+  const trackedEl = () => (tracked === null ? null : tracked === 'draft' ? (draft.style.display === 'block' ? draft : null) : divs.get(tracked) || null)
   const round = (v) => Math.round(v * 100) / 100
   const report = () => {
     if (tracked === null) return
-    const d = tracked === 'draft' ? (draft.style.display === 'block' ? draft : null) : divs.get(tracked)
+    const d = trackedEl()
     let rect = null
     let inView = false
     if (d) {
@@ -220,14 +224,9 @@
   const track = (id) => {
     tracked = id
     lastRect = ''
+    const d = trackedEl()
+    trackedMoves = !!d && moving.some((m) => m[0] === d)
     report()
-  }
-  // After the pins change: a tracked marker that is no longer among them is reported gone, once, and
-  // tracked no more.
-  const dropTracked = () => {
-    if (tracked === null || tracked === 'draft' || pins.some((p) => p.id === tracked)) return
-    report()
-    tracked = null
   }
   const moving = [] // markers on fixed or sticky elements, refreshed every animation frame
 
@@ -387,6 +386,8 @@
       lastLocated = s
       post({ type: 'od:located', results })
     }
+    const td = trackedEl()
+    trackedMoves = !!td && moving.some((m) => m[0] === td)
     report()
     if (moving.length) follow()
   }
@@ -419,7 +420,7 @@
         d.style.left = r.left + dx(r) + 'px'
         d.style.top = r.top + dy(r) + 'px'
       }
-      report()
+      if (trackedMoves) report()
       requestAnimationFrame(step)
     }
     requestAnimationFrame(step)
@@ -444,8 +445,21 @@
   addEventListener('scroll', report, true)
   // A press on the page, outside anything of ours, puts away what the dashboard has open beside the
   // tracked marker. It is said only while something is tracked, and says nothing of where.
+  // A finger that goes down may be starting a scroll, so a touch is a press only once it is lifted
+  // without the browser having taken it over.
+  let touchDown = null
   addEventListener('pointerdown', (e) => {
-    if (tracked !== null && !e.composedPath().includes(host)) post({ type: 'od:press' })
+    if (tracked === null || e.composedPath().includes(host)) return
+    if (e.pointerType === 'touch') touchDown = e.pointerId
+    else post({ type: 'od:press' })
+  }, true)
+  addEventListener('pointerup', (e) => {
+    if (e.pointerId !== touchDown) return
+    touchDown = null
+    if (tracked !== null) post({ type: 'od:press' })
+  }, true)
+  addEventListener('pointercancel', (e) => {
+    if (e.pointerId === touchDown) touchDown = null
   }, true)
   if (document.fonts) document.fonts.ready.then(move)
 
@@ -538,8 +552,6 @@
     showCaret(null)
     catcher.style.display = on ? 'block' : 'none'
     recompute()
-    // The draft pin is gone, which recompute has just reported.
-    if (tracked === 'draft') tracked = null
   }
 
   // ---- keys the dashboard cannot hear while focus is in here ----
@@ -585,8 +597,11 @@
     // Pins belong to a page; the dashboard sends the new page's own.
     pins = []
     matched.clear()
+    // What was pointed at and tracked belonged to the page that was showing: the marker is reported
+    // gone, and the dashboard asks again for what it wants on the new page.
+    highlighted = null
     recompute()
-    dropTracked()
+    tracked = null
     post({ type: 'od:navigated', path: k })
   }
   for (const m of ['pushState', 'replaceState']) {
@@ -621,15 +636,14 @@
       matched.clear()
       lastLocated = ''
       recompute()
-      dropTracked()
     } else if (m.type === 'od:track') {
-      track(typeof m.id === 'string' && (m.id === 'draft' || pins.some((p) => p.id === m.id)) ? m.id : null)
+      track(typeof m.id === 'string' ? m.id.slice(0, 200) : null)
     } else if (m.type === 'od:refocus') {
       // The dashboard hands the focus back, say after Esc in what it drew beside the marker.
       const d = typeof m.id === 'string' ? divs.get(m.id) : null
       if (d) {
         refocusing = true
-        d.focus({ preventScroll: true })
+        d.focus({ preventScroll: true, focusVisible: true })
         refocusing = false
       }
     } else if (m.type === 'od:highlight') {

@@ -57,8 +57,10 @@ const GIVE_UP_AFTER = 2000
  *
  * What the frame says about a marker is checked as data too. A hover counts only for a pin the viewer
  * sent. A box counts only for the marker being tracked, with finite numbers, and is held to the
- * frame's own size, so nothing drawn from it can land elsewhere in the dashboard. None of it can
- * cause a write.
+ * frame's own size, so nothing drawn from it can land elsewhere in the dashboard. Boxes are taken up
+ * once per animation frame, the last one that arrived, so a page that scrolls, or one that floods,
+ * costs the viewer one render a frame at most. A click counts only for a pin the viewer sent. None
+ * of it can cause a write.
  */
 export function usePinBridge(frame: RefObject<HTMLIFrameElement | null>, dropUrl: string, enabled: boolean): PinBridge {
   const origin = originOf(dropUrl)
@@ -75,6 +77,9 @@ export function usePinBridge(frame: RefObject<HTMLIFrameElement | null>, dropUrl
   const [tracked, setTracked] = useState<Tracked | null>(null)
   const trackId = useRef<string | null>(null)
   const highlighted = useRef<string | null>(null)
+  // The latest box that arrived, waiting for the next animation frame.
+  const waiting = useRef<Tracked | null>(null)
+  const raf = useRef(0)
   const handlers = useRef<{
     picked: ((p: Picked) => void) | null
     clicked: ((id: string, key: boolean) => void) | null
@@ -97,9 +102,15 @@ export function usePinBridge(frame: RefObject<HTMLIFrameElement | null>, dropUrl
   }
 
   // What was pointed at and tracked belonged to the page that was showing.
+  const dropWaiting = () => {
+    waiting.current = null
+    if (raf.current) cancelAnimationFrame(raf.current)
+    raf.current = 0
+  }
   const forget = () => {
     trackId.current = null
     highlighted.current = null
+    dropWaiting()
     setTracked(null)
     setHovered(null)
   }
@@ -156,8 +167,15 @@ export function usePinBridge(frame: RefObject<HTMLIFrameElement | null>, dropUrl
           const id = trackId.current
           const rect = d.rect === null ? null : rectIn(d.rect, frame.current)
           if (rect === undefined) break
-          const next: Tracked = { id, rect, inView: rect !== null && !!d.inView }
-          setTracked((was) => (was && sameTracked(was, next) ? was : next))
+          // In view only if the frame says so and the box, as held to the frame, is inside it.
+          waiting.current = { id, rect, inView: rect !== null && d.inView === true && inside(rect, frame.current) }
+          if (raf.current) break
+          raf.current = requestAnimationFrame(() => {
+            raf.current = 0
+            const next = waiting.current
+            waiting.current = null
+            if (next && next.id === trackId.current) setTracked((was) => (was && sameTracked(was, next) ? was : next))
+          })
           break
         }
         case 'od:press':
@@ -175,7 +193,7 @@ export function usePinBridge(frame: RefObject<HTMLIFrameElement | null>, dropUrl
           if (isPlace(d.at) && typeof d.anchor === 'object' && d.anchor !== null) handlers.current.picked?.({ anchor: d.anchor as Anchor, at: { left: d.at.left, top: d.at.top } })
           break
         case 'od:clicked':
-          handlers.current.clicked?.(String(d.id), d.key === true)
+          if (typeof d.id === 'string' && pins.current.some((p) => p.id === d.id)) handlers.current.clicked?.(d.id, d.key === true)
           break
         case 'od:key':
           if (d.key === 'm' || d.key === 'Escape') handlers.current.key?.(d.key)
@@ -186,6 +204,7 @@ export function usePinBridge(frame: RefObject<HTMLIFrameElement | null>, dropUrl
     return () => {
       window.removeEventListener('message', listen)
       stop()
+      dropWaiting()
     }
   }, [enabled, origin, frame, send, setAvailable])
 
@@ -217,12 +236,20 @@ export function usePinBridge(frame: RefObject<HTMLIFrameElement | null>, dropUrl
     (id: string | null) => {
       if (trackId.current === id) return
       trackId.current = id
+      dropWaiting()
       setTracked(null)
       send({ type: 'od:track', id })
     },
     [send],
   )
-  const refocus = useCallback((id: string) => send({ type: 'od:refocus', id }), [send])
+  const refocus = useCallback(
+    (id: string) => {
+      // The frame takes the focus first, so the marker's focus inside it is the keyboard's own.
+      frame.current?.focus()
+      send({ type: 'od:refocus', id })
+    },
+    [send, frame],
+  )
   const focus = useCallback((id: string) => send({ type: 'od:focus', id }), [send])
   const onPicked = useCallback((fn: ((p: Picked) => void) | null) => void (handlers.current.picked = fn), [])
   const onClicked = useCallback((fn: ((id: string, key: boolean) => void) | null) => void (handlers.current.clicked = fn), [])
@@ -257,6 +284,10 @@ function rectIn(v: unknown, frame: HTMLIFrameElement | null): Rect | undefined {
   const width = clamp(n[2], 0, MAX_BOX)
   const height = clamp(n[3], 0, MAX_BOX)
   return { left: clamp(n[0], -width, frame?.clientWidth ?? 0), top: clamp(n[1], -height, frame?.clientHeight ?? 0), width, height }
+}
+
+function inside(r: Rect, frame: HTMLIFrameElement | null): boolean {
+  return !!frame && r.left + r.width > 0 && r.top + r.height > 0 && r.left < frame.clientWidth && r.top < frame.clientHeight
 }
 
 function sameTracked(a: Tracked, b: Tracked): boolean {

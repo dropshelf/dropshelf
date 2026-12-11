@@ -741,7 +741,15 @@ test("tracking the draft reports the draft pin's box, not the pointer's", async 
   expect(near(got.rect, await measured(frame, 'draft'))).toBe(true)
   expect(got.rect!.width).toBe(26)
   expect(Math.abs(got.rect!.top - word.y)).toBeGreaterThan(4)
-  // Ending the pick takes the draft pin away, and the tracking of it.
+  // Picking again takes the draft pin away, which is said, and the next pick's pin is reported
+  // without being asked for again: only the dashboard says what is tracked.
+  await page.evaluate(() => window.dash.mode(true))
+  await expect.poll(() => lastRect(page)).toMatchObject({ id: 'draft', rect: null, inView: false })
+  const bar = await centre(page, frame, '.bar >> nth=2')
+  await page.mouse.click(bar.x, bar.y)
+  await expect.poll(() => page.evaluate(() => window.dash.picked.length)).toBe(2)
+  await expect.poll(async () => near((await lastRect(page))!.rect, await measured(frame, 'draft'))).toBe(true)
+  // With nothing picked there is no draft pin, and nothing more to say.
   await page.evaluate(() => window.dash.mode(false))
   await expect.poll(() => lastRect(page)).toMatchObject({ id: 'draft', rect: null, inView: false })
   const n = (await rects(page)).length
@@ -829,7 +837,7 @@ test('a page change stops the reports, after saying the marker is gone', async (
   expect((await rects(page)).length).toBe(n)
 })
 
-test('pins that no longer hold the tracked one stop its reports', async ({ page }) => {
+test('a tracked marker that goes and comes back is reported gone, then where it is', async ({ page }) => {
   const frame = await open(page, '/')
   await pins(page, [BAR, DEEP])
   await expect.poll(() => marker(frame, 'bar')).not.toBeNull()
@@ -837,11 +845,73 @@ test('pins that no longer hold the tracked one stop its reports', async ({ page 
   await expect.poll(async () => (await rects(page)).length).toBe(1)
   await pins(page, [DEEP])
   await expect.poll(() => lastRect(page)).toMatchObject({ id: 'bar', rect: null })
-  const n = (await rects(page)).length
   await pins(page, [BAR, DEEP])
   await expect.poll(() => marker(frame, 'bar')).not.toBeNull()
-  await page.waitForTimeout(300)
-  expect((await rects(page)).length).toBe(n)
+  await expect.poll(async () => near((await lastRect(page))!.rect, await measured(frame, 'bar'))).toBe(true)
+  // The same when the page hides the element and shows it again.
+  await frame.evaluate(() => { (document.querySelector('#chart > div:nth-of-type(3)') as HTMLElement).style.display = 'none' })
+  await expect.poll(() => lastRect(page)).toMatchObject({ id: 'bar', rect: null, inView: false })
+  await frame.evaluate(() => { (document.querySelector('#chart > div:nth-of-type(3)') as HTMLElement).style.display = '' })
+  await expect.poll(async () => near((await lastRect(page))!.rect, await measured(frame, 'bar'))).toBe(true)
+})
+
+test('a marker asked for before its pin arrives is reported once it is drawn', async ({ page }) => {
+  const frame = await open(page, '/')
+  await page.evaluate(() => window.dash.track('bar'))
+  await expect.poll(() => lastRect(page)).toEqual({ type: 'od:rect', id: 'bar', rect: null, inView: false })
+  await pins(page, [BAR])
+  await expect.poll(() => marker(frame, 'bar')).not.toBeNull()
+  await expect.poll(async () => near((await lastRect(page))!.rect, await measured(frame, 'bar'))).toBe(true)
+})
+
+test('a page change ends a highlight', async ({ page }) => {
+  const frame = await open(page, '/spa#/a')
+  const go: Spec = { id: 'go', selector: 'body > nav', tag: 'nav', text: '' }
+  await pins(page, [go])
+  await expect.poll(() => marker(frame, 'go')).not.toBeNull()
+  await page.evaluate(() => window.dash.highlight('go'))
+  await expect.poll(async () => (await marker(frame, 'go'))!.emph).toBe(true)
+  await frame.evaluate(() => { location.hash = '#/b' })
+  await expect.poll(() => page.evaluate(() => window.dash.navigated)).toContain('/spa#/b')
+  await pins(page, [go])
+  await expect.poll(() => marker(frame, 'go')).not.toBeNull()
+  expect((await marker(frame, 'go'))!.emph).toBe(false)
+})
+
+test('a press while picking is not reported, and a touch that scrolls is not a press', async ({ page, browser }) => {
+  const frame = await open(page, '/')
+  await pins(page, [BAR])
+  await expect.poll(() => marker(frame, 'bar')).not.toBeNull()
+  await page.evaluate(() => window.dash.track('bar'))
+  await expect.poll(async () => (await rects(page)).length).toBe(1)
+  await page.evaluate(() => window.dash.mode(true))
+  const legend = await centre(page, frame, '.legend')
+  await page.mouse.click(legend.x, legend.y)
+  await expect.poll(() => page.evaluate(() => window.dash.picked.length)).toBe(1)
+  expect(await page.evaluate(() => window.dash.presses)).toBe(0)
+
+  // A finger that goes down and is taken over by a scroll (pointercancel) says nothing; one that
+  // goes down and up is a press.
+  const context = await browser.newContext({ hasTouch: true, baseURL: 'http://localhost:7111' })
+  const touch = await context.newPage()
+  try {
+    const tf = await open(touch, '/')
+    await pins(touch, [BAR])
+    await expect.poll(() => marker(tf, 'bar')).not.toBeNull()
+    await touch.evaluate(() => window.dash.track('bar'))
+    await expect.poll(async () => (await rects(touch)).length).toBe(1)
+    const fire = (types: string[]) => tf.evaluate((list) => {
+      const el = document.querySelector('.legend')!
+      for (const type of list) el.dispatchEvent(new PointerEvent(type, { pointerId: 7, pointerType: 'touch', bubbles: true, composed: true }))
+    }, types)
+    await fire(['pointerdown', 'pointercancel'])
+    await touch.waitForTimeout(200)
+    expect(await touch.evaluate(() => window.dash.presses)).toBe(0)
+    await fire(['pointerdown', 'pointerup'])
+    await expect.poll(() => touch.evaluate(() => window.dash.presses)).toBe(1)
+  } finally {
+    await context.close()
+  }
 })
 
 test('a press on the page is reported only while tracking, and a press on a marker is not', async ({ page }) => {
@@ -879,8 +949,18 @@ test('refocus puts the focus on the marker, without scrolling to it', async ({ p
   await pins(page, [BAR, DEEP])
   await expect.poll(() => marker(frame, 'deep')).not.toBeNull()
   expect(await focusedMarker(frame)).toBeNull()
+  // The focus starts in the dashboard, as it does after Esc in what it drew beside the marker.
+  await page.evaluate(() => {
+    const b = document.body.appendChild(document.createElement('button'))
+    b.focus()
+  })
+  expect(await frame.evaluate(() => document.hasFocus())).toBe(false)
   await page.evaluate(() => window.dash.refocus('bar'))
   await expect.poll(() => focusedMarker(frame)).toBe('bar')
+  // It is the keyboard's focus in every way: the frame has it, the marker is emphasised and said so.
+  expect(await frame.evaluate(() => document.hasFocus())).toBe(true)
+  await expect.poll(async () => (await marker(frame, 'bar'))!.emph).toBe(true)
+  await expect.poll(() => hover(page)).toBe('bar')
   await page.evaluate(() => window.dash.refocus('deep'))
   await expect.poll(() => focusedMarker(frame)).toBe('deep')
   expect(await frame.evaluate(() => scrollY)).toBe(0)
