@@ -16,15 +16,18 @@ const bridge = vi.hoisted(() => ({
   picked: null as ((p: Picked) => void) | null,
   key: null as ((k: PinKey) => void) | null,
   clicked: null as ((id: string) => void) | null,
+  navigated: null as (() => void) | null,
+  pins: [] as { id: string; resolved: boolean }[][],
 }))
 vi.mock('./usePinBridge', () => {
   const fns = {
     setMode: (on: boolean) => bridge.modes.push(on),
-    setPins: () => {},
+    setPins: (p: { id: string; resolved: boolean }[]) => void bridge.pins.push(p),
     focus: () => {},
     onPicked: (fn: ((p: Picked) => void) | null) => void (bridge.picked = fn),
     onClicked: (fn: ((id: string) => void) | null) => void (bridge.clicked = fn),
     onKey: (fn: ((k: PinKey) => void) | null) => void (bridge.key = fn),
+    onNavigated: (fn: (() => void) | null) => void (bridge.navigated = fn),
     onFrameLoad: () => {},
   }
   const located = new Map()
@@ -36,6 +39,7 @@ afterEach(() => {
   localStorage.clear()
   bridge.available = true
   bridge.modes = []
+  bridge.pins = []
 })
 
 const alice = { id: me.id, email: me.email, name: me.name }
@@ -1027,6 +1031,44 @@ describe('comment on page', () => {
     expect(within(d).getByRole('button', { name: 'Remove the spot' })).toBeInTheDocument()
     await userEvent.click(await within(d).findByRole('button', { name: 'Show #1 on the page' }))
     expect(within(d).queryByRole('button', { name: 'Remove the spot' })).not.toBeInTheDocument()
+  })
+
+  const lastPins = () => bridge.pins[bridge.pins.length - 1]?.map((p) => ({ id: p.id, resolved: p.resolved }))
+
+  test('pins reach the frame with the panel closed', async () => {
+    localStorage.setItem('od.viewer.panel', 'false')
+    const pinnedC = { id: 'C1', author: { id: 'Z', email: 'zed@example.com', name: 'Zed' }, body: 'Make March blue', createdAt: new Date().toISOString(), parentId: null, replies: [], mentions: [], reactions: [], version: 3, resolved: null, via: null, anchor: march, number: 1 }
+    server({ comments: [pinnedC] })
+    mount()
+    const d = await dialog()
+    expect(within(d).queryByRole('complementary', { name: 'Details' })).not.toBeInTheDocument()
+    await waitFor(() => expect(lastPins()).toEqual([{ id: 'C1', resolved: false }]))
+  })
+
+  test('closing the panel takes resolved pins off the page', async () => {
+    const zed = { id: 'Z', email: 'zed@example.com', name: 'Zed' }
+    const open = { id: 'C1', author: zed, body: 'Make March blue', createdAt: new Date().toISOString(), parentId: null, replies: [], mentions: [], reactions: [], version: 3, resolved: null, via: null, anchor: march, number: 1, changeRequest: true }
+    const done = { ...open, id: 'C2', body: 'Make April green', number: 2, anchor: { ...march, selector: '#april' }, resolved: { by: zed, at: new Date().toISOString(), version: null } }
+    server({ comments: [open, done] })
+    mount()
+    const d = await dialog()
+    await userEvent.click(await within(d).findByRole('button', { name: /^Open resolved comment/ }))
+    await waitFor(() => expect(lastPins()).toEqual([{ id: 'C1', resolved: false }, { id: 'C2', resolved: true }]))
+    await userEvent.keyboard('p')
+    await waitFor(() => expect(lastPins()).toEqual([{ id: 'C1', resolved: false }]), { timeout: 2000 })
+  })
+
+  test('a route change in the page drops an attached spot', async () => {
+    server()
+    mount()
+    const d = await dialog()
+    await userEvent.keyboard('m')
+    act(() => bridge.picked?.({ anchor: march, at: { left: 10, top: 20 } }))
+    expect(await within(d).findByRole('button', { name: 'Remove the spot' })).toBeInTheDocument()
+    bridge.modes = []
+    act(() => bridge.navigated?.())
+    await waitFor(() => expect(within(d).queryByRole('button', { name: 'Remove the spot' })).not.toBeInTheDocument())
+    expect(lastMode()).toBe(false)
   })
 
   test('a second click on the same pin brings its comment into view again', async () => {

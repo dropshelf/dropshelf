@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import type { Drop, Version } from '../../api/types'
-import type { BoxPin, ThreadPins } from '../drop/Comments'
+import type { BoxPin } from '../drop/Comments'
+import type { ThreadPins } from '../drop/useThread'
 import { usePinBridge, type Picked } from './usePinBridge'
 
 export type CommentMode = {
@@ -30,8 +31,8 @@ export type CommentMode = {
  * two states (picking, a spot attached), and the pages a pin chip moves the frame to.
  *
  * Picking exists while the live version shows and the pin script has answered. Moving to another
- * drop or another page of it, previewing a version, a frame that reloads or stops answering, all drop
- * the spot; closing the viewer unmounts it.
+ * drop or another page of it, a route change inside the page, previewing a version, a frame that
+ * reloads or stops answering, all drop the spot; closing the viewer unmounts it.
  *
  * onClose is the viewer's close, for Esc pressed in the frame with nothing left to step out of;
  * onPinClicked opens the comment of a pin clicked on the website; onAttach opens the panel when a spot
@@ -97,7 +98,7 @@ export function useCommentMode({ frame, drop, slug, preview, onClose, onPinClick
     setFrameAt(null)
   }
 
-  const { setMode, onPicked, onKey, onClicked, setPins, focus, path, located, onFrameLoad: bridgeLoad } = bridge
+  const { setMode, onPicked, onKey, onClicked, onNavigated, setPins, focus, path, located, onFrameLoad: bridgeLoad } = bridge
   // Whether picking is on as of the last render, for a pick that crosses an M or Esc on its way here.
   const pickingNow = useRef(false)
   useLayoutEffect(() => {
@@ -148,12 +149,19 @@ export function useCommentMode({ frame, drop, slug, preview, onClose, onPinClick
       else if (!escape()) onClose()
     })
     onClicked(onPinClicked)
+    // A route change inside the page (a single-page site) shows another page without a load: the
+    // spot belonged to the page that was showing, so it goes, as it does on a load.
+    onNavigated(() => {
+      setPicking(false)
+      setAttached(null)
+    })
     return () => {
       onPicked(null)
       onKey(null)
       onClicked(null)
+      onNavigated(null)
     }
-  }, [onPicked, onKey, onClicked, toggle, escape, onClose, onPinClicked, onAttach, setMode])
+  }, [onPicked, onKey, onClicked, onNavigated, toggle, escape, onClose, onPinClicked, onAttach, setMode])
 
   // A reload or a move to another page starts over: whatever was selected is gone with the old page.
   const onFrameLoad = useCallback(() => {

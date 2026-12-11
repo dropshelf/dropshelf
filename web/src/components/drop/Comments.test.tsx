@@ -1,7 +1,9 @@
 import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, expect, test, vi } from 'vitest'
-import Comments from './Comments'
+import type { ComponentProps } from 'react'
+import CommentsView from './Comments'
+import { useThread, type ThreadPins } from './useThread'
 import { useDrops } from '../../api/queries'
 import { renderApp } from '../../test/render'
 import type { Comment, Drop, User } from '../../api/types'
@@ -14,6 +16,15 @@ afterEach(() => {
   vi.restoreAllMocks()
   Element.prototype.scrollIntoView = scrollIntoView
 })
+
+/**
+ * Comments is the thread as the viewer mounts it: the thread and its pins come from useThread, held
+ * above the panel, and the component draws them. pins is the frame's side, given while pins can show.
+ */
+function Comments({ pins, ...props }: Omit<ComponentProps<typeof CommentsView>, 'thread'> & { pins?: ThreadPins }) {
+  const thread = useThread(props.drop.slug, pins)
+  return <CommentsView {...props} thread={thread} />
+}
 
 const me: User = { id: 'B', email: 'bob@example.com', name: 'Bob', admin: false, bio: '', avatarUrl: null }
 const drop: Drop = {

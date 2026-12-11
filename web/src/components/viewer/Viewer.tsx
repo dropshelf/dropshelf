@@ -21,6 +21,7 @@ import { tabOf, type Tab } from './tabs'
 import Stage, { type Width } from './Stage'
 import { framable, stageUrl } from './stageAddress'
 import { useCommentMode } from './useCommentMode'
+import { useThread } from '../drop/useThread'
 import ViewerHeader from './ViewerHeader'
 import type { OpenWhere } from '../drops/state'
 
@@ -137,6 +138,8 @@ export default function Viewer({ slug, order, page, me, instance }: { slug: stri
     setTab('comments')
   }, [setPanel, setTab])
   const comments = useCommentMode({ frame, drop: drop.data, slug, preview, onClose: close, onPinClicked: openComment, onAttach: openPanel })
+  // The thread and its pins are held here, above the panel, so pins stay on the page while it is closed.
+  const thread = useThread(slug, comments.pins)
 
 
   const opts = { within: content }
@@ -355,7 +358,7 @@ export default function Viewer({ slug, order, page, me, instance }: { slug: stri
                       preview={preview}
                       onPreview={setPreview}
                       boxPin={comments.boxPin}
-                      pins={comments.pins}
+                      thread={thread}
                       onDeleted={close}
                       onRenamed={(next) => void navigate(`/drops/${encodeURIComponent(next)}#settings`, { state: { page }, replace: true })}
                     />

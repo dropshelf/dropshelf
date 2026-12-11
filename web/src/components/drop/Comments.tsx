@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from 'react'
 import { detailOf } from '../../api/client'
-import { useAddComment, useComments, useInstance, useMarkNotificationsRead, useUnreadComments } from '../../api/queries'
+import { useAddComment, useInstance, useMarkNotificationsRead, useUnreadComments } from '../../api/queries'
 import type { Anchor, Comment, Drop, User } from '../../api/types'
 import { byteLength, titleCountName } from '../../lib/format'
 import { ArrowUp, MessageCircle, X } from 'lucide-react'
@@ -12,21 +12,9 @@ import ChangeRequestToggle from './ChangeRequestToggle'
 import CommentCard from './CommentCard'
 import { useMentions } from './useMentions'
 import TitleCount from '../ui/TitleCount'
-import type { Located, PinSpec } from '../viewer/usePinBridge'
+import type { Thread, ThreadPins } from './useThread'
 
-/**
- * ThreadPins is what the thread needs from the frame, given only while the viewer can show pins: the
- * frame's page, what the pin script found, and the ways to draw, focus and reach a pin.
- */
-export type ThreadPins = {
-  path: string | null
-  located: Map<string, Located>
-  setPins: (pins: PinSpec[]) => void
-  focus: (id: string) => void
-  moveTo: (path: string) => void
-  /** unreachable are pages a chip moved the frame to that never answered, gone since the pin was made. */
-  unreachable: ReadonlySet<string>
-}
+export type { ThreadPins }
 
 /**
  * BoxPin is the comment box's pin icon and the spot it attached (design 2026-10-24 section 16): off,
@@ -75,22 +63,21 @@ const reducedMotion = () => typeof window !== 'undefined' && !!window.matchMedia
  *
  * The change-request icon beside it makes the comment a change request (section 15), off again after each post.
  *
- * pins draws this thread's pins on the website (sections 3.3 and 3.4): those made on the frame's page,
- * unresolved ones always and resolved ones while they are open. While pins are shown, the thread reads
- * all its pages, so a pinned comment past the first page is drawn too. A pin chip on another
- * page moves the frame there first and focuses the pin once the page has answered. A pin the page no
- * longer has says so under its comment; one hidden at this width shows neither the line nor a pin.
+ * thread is the drop's comments and their pins on the website (useThread), held by whoever mounts
+ * this: the viewer keeps it above the panel, so pins stay drawn while the panel is closed. This
+ * component tells it which resolved comments are open, whose pins are drawn too, and stops saying so
+ * when it goes.
  */
-export default function Comments({ drop, me, focusBox = false, highlight, highlightKey, aboveList, boxPin, pins, heading = true }: {
+export default function Comments({ drop, me, thread, focusBox = false, highlight, highlightKey, aboveList, boxPin, heading = true }: {
   drop: Drop
   me: User
+  thread: Thread
   focusBox?: boolean
   highlight?: string
   /** highlightKey changes each time highlight is asked for, so the same comment can be brought back into view. */
   highlightKey?: string
   aboveList?: ReactNode
   boxPin?: BoxPin
-  pins?: ThreadPins
   /** heading shows the "Comments | N" heading; false keeps it for screen readers only, where a tab already says it. */
   heading?: boolean
 }) {
@@ -101,7 +88,10 @@ export default function Comments({ drop, me, focusBox = false, highlight, highli
   useEffect(() => {
     if (focusBox || attachedKey) box.current?.focus()
   }, [focusBox, attachedKey])
-  const comments = useComments(drop.slug)
+  const comments = thread.query
+  const { items, pinOf, setOpen: openChanged, clearOpen } = thread
+  // Resolved comments are open only here: when the thread is no longer listed, none is.
+  useEffect(() => clearOpen, [clearOpen])
   const instance = useInstance()
   // Showing the thread reads it: the reader's unread comment lines on this drop are marked read, which
   // takes the purple dot off its comment count and the lines off the bell's unread number. Each id is
@@ -132,73 +122,13 @@ export default function Comments({ drop, me, focusBox = false, highlight, highli
   }
   // The one open reply box, by the comment it answers.
   const [replyTo, setReplyTo] = useState<string | null>(null)
-  // The server's order: open threads newest activity first, then resolved change requests, across
-  // every page. The same split is kept here so a change request resolved just now moves down at once,
-  // before the list is fetched again; on the server's own order it changes nothing.
-  const items = useMemo(() => {
-    const all = comments.data?.pages.flatMap((p) => p.items) ?? []
-    const done = (c: Comment) => c.changeRequest && c.resolved !== null
-    return [...all.filter((c) => !done(c)), ...all.filter(done)]
-  }, [comments.data])
-  // Resolved comments the reader has open, whose pins are drawn grey.
-  const [open, setOpen] = useState<ReadonlySet<string>>(() => new Set())
-  const openChanged = useCallback((id: string, on: boolean) => {
-    setOpen((prev) => (prev.has(id) === on ? prev : on ? new Set([...prev, id]) : new Set([...prev].filter((x) => x !== id))))
-  }, [])
-  const withPins = pins !== undefined
-  const path = pins?.path ?? null
-  const specs = useMemo(
-    () =>
-      withPins
-        ? items
-            .filter((c) => c.anchor && c.number !== null && c.anchor.path === path && (c.resolved === null || open.has(c.id)))
-            .map((c): PinSpec => ({ id: c.id, number: c.number!, resolved: c.resolved !== null, selector: c.anchor!.selector, tag: c.anchor!.tag, text: c.anchor!.text, point: c.anchor!.point }))
-        : [],
-    [withPins, items, path, open],
-  )
-  // The specs as a value, so the frame is told again only when they change.
-  const specsKey = JSON.stringify(specs)
-  const setPins = pins?.setPins
-  const focusPin = pins?.focus
-  const unreachable = pins?.unreachable
-  // A pin whose chip moved the frame, focused once its page's pins are drawn. It survives the frame
-  // being between pages (no pins while it loads) and is forgotten when the frame ends up anywhere but
-  // the page it left or the page it was sent to, or when that page never answered.
-  const pending = useRef<{ id: string; from: string | null; to: string } | null>(null)
-  useEffect(() => {
-    if (!setPins) return
-    const list = JSON.parse(specsKey) as PinSpec[]
-    setPins(list)
-    const p = pending.current
-    if (p && ((path !== p.from && path !== p.to) || unreachable?.has(p.to))) pending.current = null
-    else if (p && path === p.to && list.some((s) => s.id === p.id)) {
-      pending.current = null
-      focusPin?.(p.id)
-    }
-  }, [specsKey, path, setPins, focusPin, unreachable])
-  const pinOf = (c: Comment) => {
-    if (c.number === null || !c.anchor) return undefined
-    if (!pins) return { number: c.number, gone: false }
-    const target = c.anchor.path
-    const seen = target === pins.path ? pins.located.get(c.id) : undefined
-    const gone = seen?.found === false || pins.unreachable.has(target)
-    const hidden = seen?.found === true && !seen.visible
-    const onShow = () => {
-      if (target === pins.path) pins.focus(c.id)
-      else {
-        pending.current = { id: c.id, from: pins.path, to: target }
-        pins.moveTo(target)
-      }
-    }
-    return { number: c.number, gone, onShow: gone || hidden ? undefined : onShow }
-  }
   // A comment a notification opened may be on a later page: read on until it is found or the thread
   // ends, and say so when it is no longer there.
   const found = highlight === undefined || items.some((c) => c.id === highlight)
   const { hasNextPage, isFetchingNextPage, fetchNextPage, isSuccess } = comments
   useEffect(() => {
-    if ((!found || withPins) && isSuccess && hasNextPage && !isFetchingNextPage) void fetchNextPage()
-  }, [found, withPins, isSuccess, hasNextPage, isFetchingNextPage, fetchNextPage])
+    if (!found && isSuccess && hasNextPage && !isFetchingNextPage) void fetchNextPage()
+  }, [found, isSuccess, hasNextPage, isFetchingNextPage, fetchNextPage])
   const gone = !found && isSuccess && !hasNextPage
 
   const max = instance.data?.social.maxCommentBytes
