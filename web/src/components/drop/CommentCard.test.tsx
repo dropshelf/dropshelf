@@ -1,4 +1,4 @@
-import { screen } from '@testing-library/react'
+import { act, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, expect, test, vi } from 'vitest'
 import CommentCard from './CommentCard'
@@ -329,4 +329,58 @@ test('ringed scrolls and marks the card and does not take the focus', () => {
   expect(scroll).toHaveBeenCalledTimes(2)
   r.rerender(<ul><CommentCard comment={open} drop={drop('owner')} me={arman} highlight={false} onReply={noop} /></ul>)
   expect(li).toHaveAttribute('data-highlight', 'false')
+})
+
+test('the chip names the page of a pin that is elsewhere: "3 · /pricing", with the whole key in its tooltip', async () => {
+  server()
+  const long = '/docs/guides/getting-started#x'
+  const onShow = vi.fn()
+  const r = renderApp(<ul><CommentCard comment={{ ...open, number: 3 }} drop={drop('owner')} me={arman} highlight={false} onReply={noop} pin={{ number: 3, gone: false, page: '/pricing', onShow }} /></ul>)
+  const chip = screen.getByRole('button', { name: 'Show #3 on /pricing' })
+  expect(chip).toHaveTextContent(/^#3\s*· \/pricing$/)
+  await userEvent.hover(chip)
+  expect(await screen.findByRole('tooltip')).toHaveTextContent('Show on /pricing')
+  await userEvent.click(chip)
+  expect(onShow).toHaveBeenCalledTimes(1)
+  // A long page is cut in the middle on the chip, and whole in its name and tooltip.
+  r.rerender(<ul><CommentCard comment={{ ...open, number: 3 }} drop={drop('owner')} me={arman} highlight={false} onReply={noop} pin={{ number: 3, gone: false, page: long, onShow }} /></ul>)
+  expect(screen.getByRole('button', { name: `Show #3 on ${long}` })).toHaveTextContent(/^#3\s*· \/docs\/guides…g-started#x$/)
+  // A pin whose page is gone is a mark, not a button, and still says where it was.
+  r.rerender(<ul><CommentCard comment={{ ...open, number: 3 }} drop={drop('owner')} me={arman} highlight={false} onReply={noop} pin={{ number: 3, gone: true, page: '/pricing' }} /></ul>)
+  expect(screen.queryByRole('button', { name: /^Show #3/ })).toBeNull()
+  expect(screen.getByText('· /pricing')).toBeInTheDocument()
+})
+
+test('a pin on this page has no page name', () => {
+  server()
+  renderApp(<ul><CommentCard comment={{ ...open, number: 3 }} drop={drop('owner')} me={arman} highlight={false} onReply={noop} pin={{ number: 3, gone: false, onShow: noop }} /></ul>)
+  const chip = screen.getByRole('button', { name: 'Show #3 on the page' })
+  expect(chip).toHaveTextContent(/^#3$/)
+})
+
+test('pointer and focus in and out call onHover, replies included', async () => {
+  server()
+  const onHover = vi.fn()
+  const r = renderApp(<><button>Outside</button><ul><CommentCard comment={open} drop={drop('owner')} me={arman} highlight={false} onReply={noop} onHover={onHover} /></ul></>)
+  const li = r.container.querySelector('li[data-comment-id="C1"]')!
+  await userEvent.hover(li)
+  expect(onHover).toHaveBeenLastCalledWith(true)
+  // Moving onto a reply inside the card is still the comment.
+  await userEvent.hover(screen.getByText('Fixed in v6.'))
+  expect(onHover).toHaveBeenLastCalledWith(true)
+  await userEvent.unhover(li)
+  expect(onHover).toHaveBeenLastCalledWith(false)
+  const calls = onHover.mock.calls.length
+  // The keyboard: focus coming in, moving inside, and leaving.
+  await userEvent.tab()
+  await userEvent.tab()
+  expect(li.contains(document.activeElement)).toBe(true)
+  expect(onHover).toHaveBeenLastCalledWith(true)
+  const afterIn = onHover.mock.calls.length
+  expect(afterIn).toBe(calls + 1)
+  await userEvent.tab()
+  expect(li.contains(document.activeElement)).toBe(true)
+  expect(onHover.mock.calls.length).toBe(afterIn)
+  act(() => screen.getByRole('button', { name: 'Outside' }).focus())
+  expect(onHover).toHaveBeenLastCalledWith(false)
 })

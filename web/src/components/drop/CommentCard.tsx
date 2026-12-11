@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { Check, ChevronsDownUp, CircleCheck, Pencil, Reply, RotateCcw, SmilePlus, Trash2 } from 'lucide-react'
 import { detailOf } from '../../api/client'
 import { useDeleteComment, useReact, useResolveComment } from '../../api/queries'
@@ -15,6 +15,7 @@ import ReactionPicker from './ReactionPicker'
 import Reactions from './Reactions'
 import { Byline, CommentText } from './CommentBody'
 import { nameOf, shortName } from './names'
+import { pageLabel } from './pageLabel'
 
 // The actions float as a small bar at the right end of the item's own header row, centred on it and
 // inside the comment (design-system.html, Comments), so they take no line of their own. At rest the
@@ -127,7 +128,7 @@ function ReactControl({ id, label, mine, open, onOpen, onPick }: {
  * otherwise, and, when the pin's element is gone from the live page, one quiet line says so.
  * onOpenChange tells the thread whether a resolved comment is open, since only then is its pin drawn.
  */
-export default function CommentCard({ comment: c, drop, me, highlight, highlightKey, ringed, onReply, replyBox, pin, onOpenChange }: {
+export default function CommentCard({ comment: c, drop, me, highlight, highlightKey, ringed, onReply, replyBox, pin, onOpenChange, onHover }: {
   comment: Comment
   drop: Drop
   me: User
@@ -141,8 +142,10 @@ export default function CommentCard({ comment: c, drop, me, highlight, highlight
   ringed?: number
   onReply: () => void
   replyBox?: ReactNode
-  pin?: { number: number; gone: boolean; onShow?: () => void }
+  pin?: { number: number; gone: boolean; page?: string; onShow?: () => void }
   onOpenChange?: (open: boolean) => void
+  /** Hears the pointer or the keyboard's focus coming onto the comment, its replies included, and leaving it. */
+  onHover?: (on: boolean) => void
 }) {
   const li = useRef<HTMLLIElement>(null)
   const checkRef = useRef<HTMLButtonElement>(null)
@@ -204,6 +207,44 @@ export default function CommentCard({ comment: c, drop, me, highlight, highlight
     if (ringed !== undefined) li.current?.scrollIntoView?.({ block: 'nearest' })
   }, [ringed])
 
+  // The pointer and the focus on the comment as a whole: either one being here is "on", and it is
+  // said only when that changes. Folding or opening swaps the element, so it is heard again then.
+  const hover = useRef(onHover)
+  useLayoutEffect(() => {
+    hover.current = onHover
+  })
+  useEffect(() => {
+    const el = li.current
+    if (!el) return
+    const here = { pointer: false, focus: false }
+    const tell = (was: boolean) => {
+      const on = here.pointer || here.focus
+      if (on !== was) hover.current?.(on)
+    }
+    const set = (key: 'pointer' | 'focus', value: boolean) => {
+      const was = here.pointer || here.focus
+      here[key] = value
+      tell(was)
+    }
+    const enter = () => set('pointer', true)
+    const leave = () => set('pointer', false)
+    const focusIn = () => set('focus', true)
+    const focusOut = (e: FocusEvent) => {
+      if (!el.contains(e.relatedTarget as Node | null)) set('focus', false)
+    }
+    el.addEventListener('pointerenter', enter)
+    el.addEventListener('pointerleave', leave)
+    el.addEventListener('focusin', focusIn)
+    el.addEventListener('focusout', focusOut)
+    return () => {
+      el.removeEventListener('pointerenter', enter)
+      el.removeEventListener('pointerleave', leave)
+      el.removeEventListener('focusin', focusIn)
+      el.removeEventListener('focusout', focusOut)
+      if (here.pointer || here.focus) hover.current?.(false)
+    }
+  }, [folded])
+
   const check = mayResolve && (
     <Tooltip label={isResolved ? 'Reopen' : 'Resolve'}>
       <button
@@ -232,24 +273,29 @@ export default function CommentCard({ comment: c, drop, me, highlight, highlight
     if (!pin) return <span className={cn(plain, 'font-medium text-faint')}>#{c.number}</span>
     const tone = isResolved ? 'text-text-muted' : 'text-accent-text'
     const glyph = <PinGlyph filled mark="none" className="size-4 shrink-0" />
+    // A pin on another page of the drop says which: "#3 · /pricing", a long page cut in the middle,
+    // whole in the tooltip and the name.
+    const where = pin.page !== undefined && <span className="font-sans font-medium whitespace-nowrap">· {pageLabel(pin.page)}</span>
     return pin.onShow ? (
-      <Tooltip label="Show on the page">
+      <Tooltip label={pin.page !== undefined ? `Show on ${pin.page}` : 'Show on the page'}>
         <button
           type="button"
-          aria-label={`Show #${c.number} on the page`}
+          aria-label={pin.page !== undefined ? `Show #${c.number} on ${pin.page}` : `Show #${c.number} on the page`}
           onClick={pin.onShow}
           className={cn(plain, tone, '-ml-[3px] rounded-sm px-[3px] font-semibold transition-colors duration-[120ms] hover:bg-accent-soft focus-ring')}
         >
           #{c.number}
           {glyph}
+          {where}
         </button>
       </Tooltip>
     ) : (
-      <span className={cn(plain, tone, 'font-semibold')}>
+      <span className={cn(plain, tone, 'font-semibold')} title={pin.page}>
         #{c.number}
         <span role="img" aria-label={isResolved ? 'Pinned, resolved' : 'Pinned'} className="inline-flex">
           {glyph}
         </span>
+        {where}
       </span>
     )
   }

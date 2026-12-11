@@ -40,6 +40,7 @@ export default function Panel({
   thread,
   draft,
   ring,
+  onHover,
 }: {
   drop: Drop
   me: User
@@ -65,6 +66,8 @@ export default function Panel({
   thread: Thread
   /** ring is the comment whose pin was clicked on the page: marked and brought into view, the focus left alone. */
   ring?: { id: string; key: number }
+  /** onHover hears which comment in the thread is pointed at, for its pin on the page. */
+  onHover?: (id: string | null) => void
   /** draft is the comment being written, which the viewer holds so the box on the page shares it. */
   draft: CommentDraft
 }) {
@@ -96,7 +99,7 @@ export default function Panel({
         </div>
         <Tabs.Content value="comments" className={body}>
           <div className="p-4">
-            <Comments drop={drop} me={me} focusBox={where === 'comments' && !comment} highlight={comment} highlightKey={commentKey} aboveList={<AgentHint drop={drop} me={me} />} boxPin={boxPin} thread={thread} draft={draft} ring={ring} heading={false} />
+            <Comments drop={drop} me={me} focusBox={where === 'comments' && !comment} highlight={comment} highlightKey={commentKey} aboveList={<AgentHint drop={drop} me={me} />} boxPin={boxPin} thread={thread} draft={draft} ring={ring} onHover={onHover} heading={false} />
           </div>
         </Tabs.Content>
         <Tabs.Content value="versions" className={body}>

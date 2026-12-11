@@ -194,6 +194,13 @@ export default function Viewer({ slug, order, page, me, instance }: { slug: stri
   // Another page of the drop closes the card; a reply being typed stays in the draft.
   useEffect(() => closeCard(), [framePage, closeCard])
   const cardComment = cardId ? thread.byId(cardId) : undefined
+  // The comment pointed at in the thread makes its pin stand out, when that pin is on the page now.
+  const [pointed, setPointed] = useState<string | null>(null)
+  const { highlight, canPin } = comments
+  const pointedPin = canPin && pointed !== null && thread.onPage(pointed) ? pointed : null
+  useEffect(() => {
+    if (canPin) highlight(pointedPin)
+  }, [canPin, pointedPin, highlight])
   const cardTracked = cardId && comments.tracked?.id === cardId ? comments.tracked : null
   const cardText = cardId ? hasReply(cardId) : false
   // Its pin scrolled out of view: the card goes, unless a reply is being written in it, which holds
@@ -455,6 +462,7 @@ export default function Viewer({ slug, order, page, me, instance }: { slug: stri
                       boxPin={comments.boxPin}
                       thread={thread}
                       ring={ring && card.id === ring.id ? ring : undefined}
+                      onHover={setPointed}
                       draft={draft}
                       onDeleted={close}
                       onRenamed={(next) => void navigate(`/drops/${encodeURIComponent(next)}#settings`, { state: { page }, replace: true })}

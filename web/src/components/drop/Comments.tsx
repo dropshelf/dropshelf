@@ -70,7 +70,7 @@ const reducedMotion = () => typeof window !== 'undefined' && !!window.matchMedia
  * component tells it which resolved comments are open, whose pins are drawn too, and stops saying so
  * when it goes.
  */
-export default function Comments({ drop, me, thread, draft, ring, focusBox = false, highlight, highlightKey, aboveList, boxPin, heading = true }: {
+export default function Comments({ drop, me, thread, draft, ring, onHover, focusBox = false, highlight, highlightKey, aboveList, boxPin, heading = true }: {
   drop: Drop
   me: User
   thread: Thread
@@ -78,6 +78,8 @@ export default function Comments({ drop, me, thread, draft, ring, focusBox = fal
   draft: CommentDraft
   /** The comment whose pin was clicked on the page: marked and scrolled to, without taking the focus. */
   ring?: { id: string; key: number }
+  /** Hears which comment the pointer or the focus is on, and null when it is on none, or the thread goes. */
+  onHover?: (id: string | null) => void
   focusBox?: boolean
   highlight?: string
   /** highlightKey changes each time highlight is asked for, so the same comment can be brought back into view. */
@@ -277,6 +279,7 @@ export default function Comments({ drop, me, thread, draft, ring, focusBox = fal
             highlight={c.id === highlight}
             highlightKey={highlightKey}
             ringed={ring?.id === c.id ? ring.key : undefined}
+            onHover={onHover && ((on) => onHover(on ? c.id : null))}
             pin={pinOf(c)}
             onOpenChange={(on) => openChanged(c.id, on)}
             onReply={() => setReplyTo(c.id)}

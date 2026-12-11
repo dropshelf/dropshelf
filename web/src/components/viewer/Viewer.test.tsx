@@ -21,6 +21,8 @@ const bridge = vi.hoisted(() => ({
   bump: () => {},
   inView: true,
   refocused: [] as string[],
+  highlights: [] as (string | null)[],
+  located: new Map<string, { found: boolean; visible?: boolean }>(),
   navigated: null as (() => void) | null,
   pins: [] as { id: string; resolved: boolean }[][],
   tracks: [] as (string | null)[],
@@ -29,7 +31,7 @@ const bridge = vi.hoisted(() => ({
 vi.mock('./usePinBridge', async () => {
   const { useCallback, useState } = await import('react')
   const fns = {
-    highlight: () => {},
+    highlight: (id: string | null) => void bridge.highlights.push(id),
     refocus: (id: string) => void bridge.refocused.push(id),
     onPress: (fn: (() => void) | null) => void (bridge.press = fn),
     setMode: (on: boolean) => bridge.modes.push(on),
@@ -41,7 +43,7 @@ vi.mock('./usePinBridge', async () => {
     onNavigated: (fn: (() => void) | null) => void (bridge.navigated = fn),
     onFrameLoad: () => {},
   }
-  const located = new Map()
+  const located = bridge.located
   return {
     // What is tracked is state, as in the real bridge, so asking for it draws what is placed by it.
     usePinBridge: (_f: unknown, _u: string, enabled: boolean) => {
@@ -84,6 +86,8 @@ afterEach(() => {
   bridge.pins = []
   bridge.tracks = []
   bridge.refocused = []
+  bridge.highlights = []
+  bridge.located.clear()
   bridge.inView = true
 })
 
@@ -1029,7 +1033,7 @@ describe('comment on page', () => {
     server({ comments: [away] })
     mount()
     const d = await dialog()
-    await userEvent.click(await within(d).findByRole('button', { name: 'Show #1 on the page' }))
+    await userEvent.click(await within(d).findByRole('button', { name: /^Show #1 on / }))
     expect(within(d).getByTitle('lunch website')).toHaveAttribute('src', 'https://lunch.drop.example.com/about')
     bridge.available = false
     await userEvent.keyboard('p')
@@ -1045,7 +1049,7 @@ describe('comment on page', () => {
     server({ comments: [away], drops: [live, other] })
     mount()
     const d = await dialog()
-    await userEvent.click(await within(d).findByRole('button', { name: 'Show #1 on the page' }))
+    await userEvent.click(await within(d).findByRole('button', { name: /^Show #1 on / }))
     bridge.available = false
     await userEvent.keyboard('p')
     bridge.available = true
@@ -1054,7 +1058,7 @@ describe('comment on page', () => {
     live.currentDeploy = { ...lunch.currentDeploy!, id: 'D5', version: 5 }
     await userEvent.click(within(d).getByRole('button', { name: /^Like lunch/ }))
     await waitFor(() => expect(within(d).queryByText('Its spot is no longer on the page.')).not.toBeInTheDocument())
-    expect(within(d).getByRole('button', { name: 'Show #1 on the page' })).toBeInTheDocument()
+    expect(within(d).getByRole('button', { name: /^Show #1 on / })).toBeInTheDocument()
   })
 
   test('back to live after a preview shows the front page, not a page a chip moved to', async () => {
@@ -1062,7 +1066,7 @@ describe('comment on page', () => {
     server({ comments: [away], drops: [{ ...lunch, waitingVersion: { id: 'D4', version: 4 } }, other], versions: [waitingV, liveV, oldV] })
     mount()
     const d = await dialog()
-    await userEvent.click(await within(d).findByRole('button', { name: 'Show #1 on the page' }))
+    await userEvent.click(await within(d).findByRole('button', { name: /^Show #1 on / }))
     expect(within(d).getByTitle('lunch website')).toHaveAttribute('src', 'https://lunch.drop.example.com/about')
     const need = await within(d).findByRole('region', { name: 'Needs you' })
     await userEvent.click(within(need).getByRole('link', { name: 'Preview' }))
@@ -1078,7 +1082,7 @@ describe('comment on page', () => {
     await userEvent.keyboard('m')
     act(() => bridge.picked?.({ anchor: march, at: { left: 10, top: 20 } }))
     expect(within(d).getByRole('button', { name: 'Remove the spot' })).toBeInTheDocument()
-    await userEvent.click(await within(d).findByRole('button', { name: 'Show #1 on the page' }))
+    await userEvent.click(await within(d).findByRole('button', { name: /^Show #1 on / }))
     expect(within(d).queryByRole('button', { name: 'Remove the spot' })).not.toBeInTheDocument()
   })
 
@@ -1674,5 +1678,92 @@ describe('the card at a pin', () => {
     act(() => bridge.bump())
     await settle(350)
     expect(within(await cardOf(d)).getByRole('textbox', { name: 'Reply to Zed' })).toHaveValue('Do not lose me')
+  })
+})
+
+describe('a comment in the sidebar points at its pin', () => {
+  const pinned = (over: object = {}) => ({ id: 'C1', author: { id: 'Z', email: 'zed@example.com', name: 'Zed' }, body: 'Make March blue', createdAt: new Date().toISOString(), parentId: null, replies: [], mentions: [], reactions: [], version: 3, resolved: null, via: null, anchor: march, number: 1, changeRequest: false, editedAt: null, ...over })
+  const li = async (d: HTMLElement) => (await within(d).findByText('Make March blue')).closest('li')!
+  const ready = () => waitFor(() => expect(bridge.pins.length).toBeGreaterThan(0))
+  const sent = () => bridge.highlights.filter((h) => h !== null)
+
+  test('hovering a sidebar comment whose pin is on this page sends od:highlight with its id, and leaving sends null', async () => {
+    server({ comments: [pinned()] })
+    mount()
+    const d = await dialog()
+    const card = await li(d)
+    await waitFor(() => expect(bridge.pins[bridge.pins.length - 1]?.map((p) => p.id)).toEqual(['C1']))
+    await userEvent.hover(card)
+    expect(bridge.highlights[bridge.highlights.length - 1]).toBe('C1')
+    // The pointer leaves the comment (the page behind the viewer takes no pointer, so it is said directly).
+    act(() => void card.dispatchEvent(new MouseEvent('pointerleave')))
+    expect(bridge.highlights[bridge.highlights.length - 1]).toBeNull()
+    // The keyboard's focus in the comment counts as the pointer does.
+    act(() => within(card).getByRole('button', { name: 'Reply to Zed' }).focus())
+    expect(bridge.highlights[bridge.highlights.length - 1]).toBe('C1')
+  })
+
+  test('the panel closing while a comment is pointed at lets go of its pin', async () => {
+    server({ comments: [pinned()] })
+    mount()
+    const d = await dialog()
+    const card = await li(d)
+    await waitFor(() => expect(bridge.pins[bridge.pins.length - 1]?.map((p) => p.id)).toEqual(['C1']))
+    await userEvent.hover(card)
+    await userEvent.click(within(d).getByRole('tab', { name: /Versions/ }))
+    await waitFor(() => expect(bridge.highlights[bridge.highlights.length - 1]).toBeNull())
+  })
+
+  test('one whose pin is on another page, gone, or hidden at this width sends nothing', async () => {
+    server({ comments: [pinned({ anchor: { ...march, path: '/about' } })] })
+    const r = mount()
+    await userEvent.hover(await li(await dialog()))
+    expect(sent()).toEqual([])
+    r.unmount()
+
+    bridge.located.set('C1', { found: false })
+    server({ comments: [pinned()] })
+    const gone = mount()
+    await ready()
+    await userEvent.hover(await li(await dialog()))
+    expect(sent()).toEqual([])
+    gone.unmount()
+
+    bridge.located.set('C1', { found: true, visible: false })
+    server({ comments: [pinned()] })
+    mount()
+    await ready()
+    await userEvent.hover(await li(await dialog()))
+    expect(sent()).toEqual([])
+  })
+
+  test('with no pin script, or in a preview, nothing is sent and no layer renders', async () => {
+    bridge.available = false
+    server({ comments: [pinned()] })
+    const r = mount()
+    const d = await dialog()
+    await userEvent.hover(await li(d))
+    act(() => bridge.hover('C1'))
+    act(() => bridge.clicked?.('C1', false))
+    await act(() => new Promise<void>((res) => setTimeout(res, 250)))
+    expect(sent()).toEqual([])
+    expect(document.querySelector('[data-stage-layer]')).toBeNull()
+    expect(within(d).queryByRole('dialog')).toBeNull()
+    r.unmount()
+
+    bridge.available = true
+    server({ comments: [pinned()], drops: [{ ...lunch, waitingVersion: { id: 'D4', version: 4 } }, other], versions: [waitingV, liveV, oldV] })
+    mount()
+    const p = await dialog()
+    const card = await li(p)
+    await userEvent.click(await within(p).findByRole('link', { name: 'Preview' }))
+    await within(p).findByText((_, el) => el?.tagName === 'SPAN' && el.textContent === "v4 is not published. It uses this drop's live data and assets.")
+    expect(card).toBeInTheDocument()
+    bridge.highlights = []
+    await userEvent.hover(await li(p))
+    act(() => bridge.hover('C1'))
+    await act(() => new Promise<void>((res) => setTimeout(res, 250)))
+    expect(sent()).toEqual([])
+    expect(document.querySelector('[data-stage-layer]')).toBeNull()
   })
 })

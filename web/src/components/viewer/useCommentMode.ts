@@ -34,6 +34,8 @@ export type CommentMode = {
   tracked: Tracked | null
   /** For the card at a pin: the pin the pointer or the keyboard is on, a press on the page, and the focus handed back. */
   hovered: string | null
+  /** Makes a pin stand out, or none: the comment pointed at in the thread. */
+  highlight: (id: string | null) => void
   onPress: PinBridge['onPress']
   refocus: (id: string) => void
   /** Hears a pin clicked while the viewport is wide, where a click holds the pin's card open. */
@@ -290,6 +292,7 @@ export function useCommentMode({ frame, drop, slug, preview, onClose, onPinClick
     wide,
     tracked: bridge.tracked,
     hovered: bridge.hovered,
+    highlight: bridge.highlight,
     onPress: bridge.onPress,
     refocus: bridge.refocus,
     onCardClicked,
