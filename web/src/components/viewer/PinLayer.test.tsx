@@ -87,12 +87,17 @@ test('says how tall the stage is, for what it holds to size itself by', () => {
   expect((r.container.querySelector('[data-pin-layer]') as HTMLElement).style.getPropertyValue('--stage-h')).toBe('700px')
 })
 
-test('settling is true for 300 ms after a jump', () => {
+test('settling is true for 300 ms after it appears and after a jump', () => {
   vi.useFakeTimers()
   const r = render(<Harness tracked={at(100, 100)} />)
   const settling = () => screen.getByTestId('child').dataset.settling
-  // Appearing is not a jump, and nor is a small move.
+  // Appearing is a move from nowhere: a press that was on its way to the page does not send.
+  expect(settling()).toBe('true')
+  act(() => void vi.advanceTimersByTime(299))
+  expect(settling()).toBe('true')
+  act(() => void vi.advanceTimersByTime(1))
   expect(settling()).toBe('false')
+  // A small move is not a jump.
   r.rerender(<Harness tracked={at(110, 100)} />)
   expect(settling()).toBe('false')
   r.rerender(<Harness tracked={at(400, 100)} />)
@@ -111,6 +116,31 @@ test('settling is true for 300 ms after a jump', () => {
   expect(settling()).toBe('false')
 })
 
+// The page says where the pin is, and could walk it across the stage in steps too small to count
+// one by one. The distance is from where the child last rested, so the steps add up.
+test('many small moves add up to a jump', () => {
+  vi.useFakeTimers()
+  const r = render(<Harness tracked={at(100, 100)} />)
+  const settling = () => screen.getByTestId('child').dataset.settling
+  act(() => void vi.advanceTimersByTime(300))
+  expect(settling()).toBe('false')
+  r.rerender(<Harness tracked={at(120, 100)} />)
+  expect(settling()).toBe('false')
+  r.rerender(<Harness tracked={at(140, 100)} />)
+  expect(settling()).toBe('true')
+  // While it keeps moving it keeps settling, however small each step.
+  for (let x = 160; x <= 400; x += 20) {
+    act(() => void vi.advanceTimersByTime(16))
+    r.rerender(<Harness tracked={at(x, 100)} />)
+    expect(settling()).toBe('true')
+  }
+  act(() => void vi.advanceTimersByTime(300))
+  expect(settling()).toBe('false')
+  // Rested where it stopped: a small move from there is small again.
+  r.rerender(<Harness tracked={at(410, 100)} />)
+  expect(settling()).toBe('false')
+})
+
 test('until it is placed the child is unseen but can take the focus, and takes no press', () => {
   // With nothing to measure against, it stays as it is before its first placement.
   render(<Harness tracked={at(100, 100)} noFrame />)
@@ -126,10 +156,13 @@ test('the child keeps its own width wherever it is placed', () => {
   expect(screen.getByTestId('child').parentElement).toHaveClass('w-max')
 })
 
-test('coming back after its pin was gone is not a jump', () => {
+test('coming back after its pin was gone is settling again', () => {
   vi.useFakeTimers()
   const r = render(<Harness tracked={at(100, 100)} />)
+  act(() => void vi.advanceTimersByTime(300))
   r.rerender(<Harness tracked={{ id: 'C1', rect: null, inView: false }} />)
-  r.rerender(<Harness tracked={at(700, 400)} />)
+  r.rerender(<Harness tracked={at(105, 100)} />)
+  expect(screen.getByTestId('child').dataset.settling).toBe('true')
+  act(() => void vi.advanceTimersByTime(300))
   expect(screen.getByTestId('child').dataset.settling).toBe('false')
 })

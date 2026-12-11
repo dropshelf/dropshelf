@@ -179,7 +179,10 @@ test('a comment written at the spot, answered at the pin, and kept across a page
     await expect(words).toBeFocused()
     await expect(sidebarBox).toHaveCount(0)
     await p.keyboard.type('Make March blue')
-    await atSpot.getByRole('button', { name: 'Send' }).click()
+    // Send takes no press for a moment after the box appears, so one aimed at the page does not post.
+    const send = atSpot.getByRole('button', { name: 'Send' })
+    await expect(send).not.toHaveAttribute('aria-disabled', 'true')
+    await send.click()
     await expect(atSpot).toHaveCount(0)
 
     // The numbered pin is on the page: pointing at it opens the card with the comment, still with the
@@ -198,7 +201,9 @@ test('a comment written at the spot, answered at the pin, and kept across a page
     const reply = card.getByRole('textbox', { name: /^Reply to / })
     await reply.click()
     await p.keyboard.type('On it')
-    await card.getByRole('button', { name: 'Send' }).click()
+    const sendReply = card.getByRole('button', { name: 'Send' })
+    await expect(sendReply).not.toHaveAttribute('aria-disabled', 'true')
+    await sendReply.click()
     await expect(card.getByRole('list', { name: 'Replies' }).getByText('On it')).toBeVisible()
     // Esc closes the card and not the drop.
     await p.keyboard.press('Escape')

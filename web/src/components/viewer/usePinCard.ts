@@ -128,6 +128,9 @@ export function usePinCard({ enabled, hovered, hasText, onPage, onClicked, onPre
     onClicked((id, key) => {
       const now = latest.current
       if (!now.enabled || !now.onPage(id)) return
+      // A click in the page gives the frame the focus first. One that comes while the focus is in
+      // another pin's card is not the reader's, and does not take that card away.
+      if (now.card && now.card.id !== id && focused()) return
       clearTimeout(openTimer.current)
       clearTimeout(closeTimer.current)
       handedBack.current = null

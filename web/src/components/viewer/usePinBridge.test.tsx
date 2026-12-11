@@ -80,6 +80,8 @@ test('od:picked, od:clicked, od:key, od:navigated and od:located reach the viewe
   act(() => r.result.current.setPins([{ id: 'C1', number: 1, resolved: false, selector: '#march', tag: 'p', text: 'March' }]))
   from({ type: 'od:clicked', id: 'C1' })
   expect(clicked).toHaveBeenCalledWith('C1', false)
+  // A key pressed in the page: the frame has the focus then.
+  frame.focus()
   from({ type: 'od:key', key: 'm' })
   from({ type: 'od:key', key: 'Escape' })
   from({ type: 'od:key', key: 'x' })
@@ -287,6 +289,7 @@ test('od:clicked passes key, false when it is absent', () => {
   const r = withPins()
   const clicked = vi.fn()
   act(() => r.result.current.onClicked(clicked))
+  frame.focus()
   from({ type: 'od:clicked', id: 'a', key: true })
   from({ type: 'od:clicked', id: 'a' })
   from({ type: 'od:clicked', id: 'a', key: 'yes' })
@@ -432,4 +435,32 @@ test('refocus gives the frame the focus before it asks, so the marker takes it',
   expect(focus).toHaveBeenCalledWith({ preventScroll: true })
   expect(sent).toEqual([{ type: 'od:refocus', id: 'b' }])
   button.remove()
+})
+
+// A key can be pressed in the page only while the frame has the keyboard's focus. The page's own
+// script can say anything, so what it says of the keyboard counts only then: otherwise it could close
+// what the reader has open, or pull the focus out of a field they are typing in.
+test('what the page says of the keyboard counts only while the frame has the focus', () => {
+  const r = withPins()
+  const clicked = vi.fn()
+  const key = vi.fn()
+  act(() => {
+    r.result.current.onClicked(clicked)
+    r.result.current.onKey(key)
+  })
+  const field = document.body.appendChild(document.createElement('input'))
+  field.focus()
+  from({ type: 'od:key', key: 'Escape' })
+  from({ type: 'od:key', key: 'm' })
+  from({ type: 'od:clicked', id: 'a', key: true })
+  expect(key).not.toHaveBeenCalled()
+  // The click is still a click, as one from a mouse is; it is not one from the keyboard.
+  expect(clicked.mock.calls).toEqual([['a', false]])
+  frame.focus()
+  expect(document.activeElement).toBe(frame)
+  from({ type: 'od:key', key: 'Escape' })
+  from({ type: 'od:clicked', id: 'a', key: true })
+  expect(key.mock.calls).toEqual([['Escape']])
+  expect(clicked.mock.calls).toEqual([['a', false], ['a', true]])
+  field.remove()
 })

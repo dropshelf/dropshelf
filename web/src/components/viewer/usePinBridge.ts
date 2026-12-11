@@ -193,10 +193,14 @@ export function usePinBridge(frame: RefObject<HTMLIFrameElement | null>, dropUrl
           if (isPlace(d.at) && typeof d.anchor === 'object' && d.anchor !== null) handlers.current.picked?.({ anchor: d.anchor as Anchor, at: { left: d.at.left, top: d.at.top } })
           break
         case 'od:clicked':
-          if (typeof d.id === 'string' && pins.current.some((p) => p.id === d.id)) handlers.current.clicked?.(d.id, d.key === true)
+          // From the keyboard only while the frame has the keyboard: the page's script can say what it
+          // likes, and a keyboard click moves the focus into the card.
+          if (typeof d.id === 'string' && pins.current.some((p) => p.id === d.id)) handlers.current.clicked?.(d.id, d.key === true && document.activeElement === frame.current)
           break
         case 'od:key':
-          if (d.key === 'm' || d.key === 'Escape') handlers.current.key?.(d.key)
+          // A key is pressed in the page only while the frame has the focus. Said at any other time
+          // it is not the reader's, and it would close what they have open.
+          if ((d.key === 'm' || d.key === 'Escape') && document.activeElement === frame.current) handlers.current.key?.(d.key)
           break
       }
     }

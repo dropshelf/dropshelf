@@ -1269,6 +1269,12 @@ test('#delete opens Settings with the delete confirmation asked and its field fo
 })
 
 describe('the box at the spot', () => {
+  // Send takes no press for 300 ms after the box appears or moves: it is pressed once it has settled.
+  const send = async (box: HTMLElement) => {
+    const button = within(box).getByRole('button', { name: 'Send' })
+    await waitFor(() => expect(button).not.toHaveAttribute('aria-disabled'))
+    await userEvent.click(button)
+  }
   const pick = (anchor = march) => act(() => bridge.picked?.({ anchor, at: { left: 10, top: 20 } }))
   const boxAt = (d: HTMLElement) => within(d).findByRole('dialog', { name: 'Comment on the page' })
   const noBox = (d: HTMLElement) => waitFor(() => expect(within(d).queryByRole('dialog', { name: 'Comment on the page' })).not.toBeInTheDocument())
@@ -1292,7 +1298,7 @@ describe('the box at the spot', () => {
     // The box is placed by the draft pin, which the frame is asked to report.
     expect(lastTrack()).toBe('draft')
     await userEvent.type(field, 'Make March blue')
-    await userEvent.click(within(box).getByRole('button', { name: 'Send' }))
+    await send(box)
     await waitFor(() => expect(calls.find((c) => c.method === 'POST' && c.url === '/api/v1/drops/lunch/comments')?.body).toEqual({ body: 'Make March blue', anchor: march }))
     await noBox(d)
     expect(lastTrack()).toBeNull()
@@ -1425,7 +1431,7 @@ describe('the box at the spot', () => {
     pick()
     const first = await boxAt(d)
     await userEvent.type(within(first).getByRole('textbox', { name: 'Your comment' }), 'First')
-    await userEvent.click(within(first).getByRole('button', { name: 'Send' }))
+    await send(first)
     act(() => bridge.key?.('m'))
     pick({ ...march, selector: '#april', text: 'April' })
     expect(within(await boxAt(d)).getByRole('textbox', { name: 'Your comment' })).toHaveAttribute('placeholder', 'Comment on "April"')
@@ -1443,7 +1449,7 @@ describe('the box at the spot', () => {
     pick()
     const box = await boxAt(d)
     await userEvent.type(within(box).getByRole('textbox', { name: 'Your comment' }), 'Only once')
-    await userEvent.click(within(box).getByRole('button', { name: 'Send' }))
+    await send(box)
     const post = within(d).getByRole('button', { name: 'Post' })
     expect(post).toBeDisabled()
     await userEvent.click(post)
@@ -1678,6 +1684,56 @@ describe('the card at a pin', () => {
     act(() => bridge.bump())
     await settle(350)
     expect(within(await cardOf(d)).getByRole('textbox', { name: 'Reply to Zed' })).toHaveValue('Do not lose me')
+  })
+})
+
+describe('out of view, and Esc from elsewhere', () => {
+  const pinned = { id: 'C1', author: { id: 'Z', email: 'zed@example.com', name: 'Zed' }, body: 'Make March blue', createdAt: new Date().toISOString(), parentId: null, replies: [], mentions: [], reactions: [], version: 3, resolved: null, via: null, anchor: march, number: 1, changeRequest: false, editedAt: null }
+  const card = (d: HTMLElement) => within(d).queryByRole('dialog', { name: 'Comment 1 from Zed' })
+  const ready = () => waitFor(() => expect(bridge.pins[bridge.pins.length - 1]?.map((p) => p.id)).toEqual(['C1']))
+
+  test('a card the pointer opened closes when its pin scrolls out of view', async () => {
+    server({ comments: [pinned] })
+    mount()
+    const d = await dialog()
+    await ready()
+    act(() => bridge.hover('C1'))
+    await waitFor(() => expect(card(d)).toBeInTheDocument())
+    bridge.inView = false
+    act(() => bridge.bump())
+    await waitFor(() => expect(card(d)).not.toBeInTheDocument())
+  })
+
+  test("the box at a spot is held at the frame's edge when its spot scrolls out of view", async () => {
+    server({ comments: [] })
+    mount()
+    const d = await dialog()
+    await userEvent.keyboard('m')
+    act(() => bridge.picked?.({ anchor: march, at: { left: 10, top: 20 } }))
+    const box = await within(d).findByRole('dialog', { name: 'Comment on the page' })
+    await userEvent.type(within(box).getByRole('textbox', { name: 'Your comment' }), 'Still here')
+    bridge.inView = false
+    act(() => bridge.bump())
+    await act(() => new Promise<void>((r) => setTimeout(r, 100)))
+    expect(within(within(d).getByRole('dialog', { name: 'Comment on the page' })).getByRole('textbox', { name: 'Your comment' })).toHaveValue('Still here')
+  })
+
+  // The focus goes back to the pin only from the card. From anywhere else it stays where it is:
+  // moved into the website, what the reader typed next would go to the page.
+  test('Esc pressed outside the card closes it and leaves the focus where it is', async () => {
+    server({ comments: [pinned] })
+    mount()
+    const d = await dialog()
+    await ready()
+    act(() => bridge.clicked?.('C1', false))
+    await waitFor(() => expect(card(d)).toBeInTheDocument())
+    const tab = within(d).getByRole('tab', { name: /Comments/ })
+    act(() => tab.focus())
+    await userEvent.keyboard('{Escape}')
+    await waitFor(() => expect(card(d)).not.toBeInTheDocument())
+    expect(bridge.refocused).toEqual([])
+    expect(tab).toHaveFocus()
+    expect(d).toBeInTheDocument()
   })
 })
 

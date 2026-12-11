@@ -17,8 +17,10 @@ const sameBox = (a: Box, b: Box) => a.left === b.left && a.top === b.top && a.wi
  * The rectangle is the pin's, in the frame's own viewport, as the pin script reported it. The layer
  * adds where the frame is in the stage, measured again when either changes size and when anything
  * scrolls, so a stage that scrolls takes the child along. The child measures itself, and is placed
- * with the size it has. settling is true for 300 ms after the child jumped more than 24px: what it
- * holds keeps its Send from taking a press meant for where it was.
+ * with the size it has. settling is true for 300 ms after the child appears, and after it has moved
+ * more than 24px from where it last rested, in one jump or in many small steps, for as long as it
+ * keeps moving: what it holds keeps its Send from taking a press meant for what was there before.
+ * The page says where the pin is, so the page cannot be what decides that a move was small.
  *
  * The layer lets presses through to the page; only the child takes them. It says the stage's height
  * as --stage-h, for the child to limit its own by.
@@ -34,7 +36,9 @@ export default function PinLayer({ frame, tracked, holdOutOfView, children }: {
   const box = useRef<HTMLDivElement>(null)
   const [measured, setMeasured] = useState<Measured | null>(null)
   const [settling, setSettling] = useState(false)
-  const last = useRef<{ left: number; top: number } | null>(null)
+  // Where the child last rested, and where it is now.
+  const rest = useRef<{ left: number; top: number } | null>(null)
+  const now = useRef<{ left: number; top: number } | null>(null)
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
 
   const rect = tracked?.rect ?? null
@@ -76,15 +80,21 @@ export default function PinLayer({ frame, tracked, holdOutOfView, children }: {
   const top = at?.top
   useLayoutEffect(() => {
     if (left === undefined || top === undefined) {
-      last.current = null
+      rest.current = null
+      now.current = null
       return
     }
-    const moved = jumped(last.current, { left, top })
-    last.current = { left, top }
-    if (!moved) return
+    now.current = { left, top }
+    // Appearing counts as a move, and so does any move while it has not come to rest.
+    const waiting = timer.current !== undefined
+    if (rest.current !== null && !waiting && !jumped(rest.current, now.current)) return
     setSettling(true)
     clearTimeout(timer.current)
-    timer.current = setTimeout(() => setSettling(false), SETTLE)
+    timer.current = setTimeout(() => {
+      timer.current = undefined
+      rest.current = now.current
+      setSettling(false)
+    }, SETTLE)
   }, [left, top])
   useEffect(() => () => clearTimeout(timer.current), [])
 

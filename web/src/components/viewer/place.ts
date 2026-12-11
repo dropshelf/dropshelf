@@ -40,7 +40,7 @@ export function holdAtEdge(pin: Box, frame: Box): Box {
   }
 }
 
-/** Whether the container moved more than 24px since the last place: Send waits 300 ms after it. */
+/** Whether the container is more than 24px from where it last rested: Send waits 300 ms after it. */
 export function jumped(prev: { left: number; top: number } | null, next: { left: number; top: number }): boolean {
   return prev !== null && Math.hypot(next.left - prev.left, next.top - prev.top) > JUMP
 }

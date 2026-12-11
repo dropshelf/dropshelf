@@ -878,3 +878,19 @@ test('a reply that lands late does not close the reply box opened since on anoth
   await screen.findByText('On its way')
   expect(within(screen.getByText('Mine').closest('li')!).getByRole('textbox', { name: /^Reply to/ })).toHaveValue('Meanwhile')
 })
+
+// The focus can be put back in the box without the box hearing of it, as when what had the focus
+// goes away and the browser's own blur for it arrives late. A click on the box opens it all the same.
+test('a click opens the comment box even when the focus is already in it', async () => {
+  server()
+  renderApp(<Comments drop={drop} me={me} />)
+  const box = await screen.findByRole('textbox', { name: 'Add a comment' })
+  box.focus()
+  // The box is told the focus left, while it is in fact still there.
+  fireEvent.blur(box)
+  expect(box).toHaveFocus()
+  expect(box).toHaveAttribute('rows', '1')
+  await userEvent.click(box)
+  expect(box).toHaveAttribute('rows', '3')
+  expect(screen.getByRole('button', { name: 'Change request' })).toBeInTheDocument()
+})

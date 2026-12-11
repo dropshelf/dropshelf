@@ -301,9 +301,10 @@ export default function Viewer({ slug, order, page, me, instance }: { slug: stri
             if ((e.target as HTMLElement | null)?.closest?.('[data-escape-stays]')) e.preventDefault()
             else if (comments.escape()) e.preventDefault()
             else if (card.id) {
-              // The card at a pin closes before the viewer, and its pin takes the focus back.
+              // The card at a pin closes before the viewer. Its pin takes the focus back only from
+              // the card: from anywhere else the focus stays, and is not moved into the website.
               e.preventDefault()
-              card.close({ refocus: true })
+              card.close({ refocus: (e.target as HTMLElement | null)?.closest?.('[data-pin-card]') != null })
             }
           }}
           // Closing gives the focus back to the card or row that opened the viewer, which is still on

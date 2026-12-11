@@ -331,3 +331,20 @@ test('the comment leaving the page closes it', () => {
   c.wait(150)
   expect(c.id).toBeNull()
 })
+
+// A real click on a pin gives the frame the focus first. One that arrives while the focus is in a
+// card is not the reader's, and does not take the card they are writing in away.
+test('a click reported while the focus is in another card does not replace that card', () => {
+  const c = card()
+  const el = onPage()
+  c.click('C1')
+  el.field.focus()
+  act(() => c.api.cardProps.onFocus())
+  c.click('C2', true)
+  expect(c.id).toBe('C1')
+  // The same pin clicked again is no replacement, and the focus gone elsewhere frees it.
+  el.outside.focus()
+  c.click('C2')
+  expect(c.id).toBe('C2')
+  el.remove()
+})

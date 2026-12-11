@@ -185,6 +185,8 @@ export default function Comments({ drop, me, thread, draft, ring, onHover, focus
             onChange={(e) => setBody(e.target.value)}
             {...mentions.textareaProps}
             onKeyDown={mentions.onKeyDown}
+            // A click opens the box even when the focus was already here and the box had not heard of it.
+            onClick={() => setFocused(true)}
             // While the @ list is up, Esc closes it and leaves the viewer open.
             data-escape-stays={mentions.open || undefined}
             rows={expanded ? 3 : 1}

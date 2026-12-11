@@ -23,8 +23,8 @@ import type { PinCardApi } from './usePinCard'
  *
  * It is a dialog without a focus trap, and opening it does not move the focus: focusReply does, when
  * the pin was pressed from the keyboard. Esc closes it and hands the focus back to the pin. Reading
- * is not opening: the comment's unread notifications are marked read when the pointer or the focus
- * first enters the card itself.
+ * is not opening: the comment's unread notifications are marked read when the reader first moves the
+ * pointer, presses or presses a key in the card itself.
  */
 export default function PinCard({ comment: c, drop, me, draft, focusReply, settling, rootProps, onClose, onShow }: {
   comment: Comment
