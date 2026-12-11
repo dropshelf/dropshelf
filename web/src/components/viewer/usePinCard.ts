@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FocusEv
 import type { PinBridge } from './usePinBridge'
 
 /** How long the pointer rests on a pin before its card opens. */
-export const OPEN_AFTER = 150
+export const OPEN_AFTER = 80
 /** How long the pointer has to cross from the pin to its card before the card closes. */
 export const CROSS_WITHIN = 250
 
@@ -24,7 +24,7 @@ type Card = { id: string; held: boolean; focusReply: boolean }
 
 /**
  * usePinCard decides which pin's comment is shown beside it. A card opens when the pointer has rested
- * on a pin for 150 ms, or its marker has the keyboard's focus that long, and at once on a click or a
+ * on a pin for 80 ms, or its marker has the keyboard's focus that long, and at once on a click or a
  * tap, which also holds it open. One card at a time.
  *
  * A card that is not held stays while the pointer is on its pin or on the card, while the focus is

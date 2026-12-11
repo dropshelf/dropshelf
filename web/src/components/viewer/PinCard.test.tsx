@@ -285,3 +285,21 @@ test('a 4096-byte body and 40 replies scroll inside a card no taller than its ma
   // Long words wrap rather than widen the card.
   expect(within(scroller as HTMLElement).getByText('å'.repeat(2048))).toHaveClass('[overflow-wrap:anywhere]')
 })
+
+// The card's reply box is one line with Send at its end, as the panel's comment box is while it is
+// closed. A click or the focus opens it, and it stays open while it holds words.
+test('the reply box is one line until it is clicked into, and stays open while it holds words', async () => {
+  server()
+  const { field, card } = mount()
+  const frame = () => field().parentElement!
+  expect(frame()).toHaveAttribute('data-expanded', 'false')
+  expect(within(card).getByRole('button', { name: 'Send' })).toBeInTheDocument()
+  await userEvent.click(field())
+  expect(frame()).toHaveAttribute('data-expanded', 'true')
+  await userEvent.type(field(), 'Hello')
+  act(() => field().blur())
+  expect(frame()).toHaveAttribute('data-expanded', 'true')
+  await userEvent.clear(field())
+  act(() => field().blur())
+  expect(frame()).toHaveAttribute('data-expanded', 'false')
+})

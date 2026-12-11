@@ -6,24 +6,35 @@ const frame = { left: 16, top: 16, width: 968, height: 668 }
 const size = { width: 360, height: 200 }
 const pin = (left: number, top: number) => ({ left, top, width: 26, height: 26 })
 
-test('below right by default', () => {
-  expect(place(pin(100, 100), frame, stage, size)).toEqual({ left: 16 + 100 + 26 + 8, top: 16 + 100 + 26 + 8, side: 'below-right' })
+test("beside the pin by default, its top level with the pin's", () => {
+  expect(place(pin(100, 100), frame, stage, size)).toEqual({ left: 16 + 100 + 26 + 8, top: 16 + 100, side: 'below-right' })
 })
 
 test('the gap can be given', () => {
-  expect(place(pin(100, 100), frame, stage, size, 20)).toEqual({ left: 16 + 100 + 26 + 20, top: 16 + 100 + 26 + 20, side: 'below-right' })
+  expect(place(pin(100, 100), frame, stage, size, 20)).toEqual({ left: 16 + 100 + 26 + 20, top: 16 + 100, side: 'below-right' })
 })
 
 test('flips left near the right edge', () => {
-  expect(place(pin(900, 100), frame, stage, size)).toEqual({ left: 16 + 900 - 8 - 360, top: 150, side: 'below-left' })
+  expect(place(pin(900, 100), frame, stage, size)).toEqual({ left: 16 + 900 - 8 - 360, top: 116, side: 'below-left' })
 })
 
-test('flips above near the bottom', () => {
-  expect(place(pin(100, 600), frame, stage, size)).toEqual({ left: 150, top: 16 + 600 - 8 - 200, side: 'above-right' })
+test("flips up near the bottom, its bottom level with the pin's", () => {
+  expect(place(pin(100, 600), frame, stage, size)).toEqual({ left: 150, top: 16 + 600 + 26 - 200, side: 'above-right' })
 })
 
 test('both in the corner', () => {
-  expect(place(pin(900, 600), frame, stage, size)).toEqual({ left: 16 + 900 - 8 - 360, top: 16 + 600 - 8 - 200, side: 'above-left' })
+  expect(place(pin(900, 600), frame, stage, size)).toEqual({ left: 16 + 900 - 8 - 360, top: 16 + 600 + 26 - 200, side: 'above-left' })
+})
+
+// Beside the pin on neither side, it would lie over the pin: it goes under it, or over it, instead.
+test('too wide for either side, it goes below the pin and clear of it', () => {
+  const narrow = { left: 0, top: 0, width: 300, height: 700 }
+  const at = place(pin(100, 100), { left: 16, top: 16, width: 268, height: 668 }, narrow, { width: 280, height: 200 })
+  expect(at.top).toBe(16 + 100 + 26 + 8)
+  expect(at.side).toBe('below-right')
+  const low = place(pin(100, 600), { left: 16, top: 16, width: 268, height: 668 }, narrow, { width: 280, height: 200 })
+  expect(low.top).toBe(16 + 600 - 8 - 200)
+  expect(low.side).toBe('above-right')
 })
 
 test('held inside the stage when it fits on no side', () => {
@@ -61,11 +72,11 @@ test('jumped is false for 24 and true for 25', () => {
 })
 
 test('where it fits neither above nor below, it takes the side with more room and says so', () => {
-  // A tall card: 350 of room below the pin, 308 above. Below, held to the stage's bottom.
+  // A tall card: 384 of room from the pin's top down, 342 from its bottom up. Down, held to the stage's bottom.
   const tall = { width: 360, height: 420 }
   expect(place(pin(100, 300), frame, stage, tall)).toEqual({ left: 150, top: 700 - 420, side: 'below-right' })
   // Lower down there is more room above.
-  expect(place(pin(100, 400), frame, stage, tall)).toEqual({ left: 150, top: 0, side: 'above-right' })
+  expect(place(pin(100, 400), frame, stage, tall)).toEqual({ left: 150, top: 16 + 400 + 26 - 420, side: 'above-right' })
   // The same across: a wide box beside a pin in the middle goes where there is more room.
   const wide = { width: 600, height: 200 }
   expect(place(pin(400, 100), frame, stage, wide).side).toBe('below-right')

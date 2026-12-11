@@ -328,7 +328,7 @@ export default function Comments({ drop, me, thread, draft, ring, onHover, focus
  * The card beside a pin shows this box all the time: there Esc closes the card (onEscape), the button
  * is Send (submitLabel), and it waits while the card has just moved (settling).
  */
-export function ReplyBox({ slug, parent, who, max, draft, onClose, onChange, autoFocus = true, onEscape, settling = false, submitLabel = 'Post reply', placeholder }: {
+export function ReplyBox({ slug, parent, who, max, draft, onClose, onChange, autoFocus = true, onEscape, settling = false, submitLabel = 'Post reply', placeholder, compact = false }: {
   slug: string
   parent: Comment
   who: string
@@ -344,10 +344,13 @@ export function ReplyBox({ slug, parent, who, max, draft, onClose, onChange, aut
   /** The button's name, where the box is not the thread's. */
   submitLabel?: string
   placeholder?: string
+  /** One line with the button at its end until it is clicked into or holds words, as the comment box is. */
+  compact?: boolean
 }) {
   const id = useId()
   const box = useRef<HTMLTextAreaElement>(null)
   const add = useAddComment(slug)
+  const [focused, setFocused] = useState(false)
   // A reply left by clicking away comes back when Reply is pressed again.
   const [body, setBodyState] = useState(draft)
   const setBody = (v: string) => {
@@ -356,6 +359,7 @@ export function ReplyBox({ slug, parent, who, max, draft, onClose, onChange, aut
   }
   const mentions = useMentions(slug, box, body, setBody)
   const frame = useRef<HTMLDivElement>(null)
+  const expanded = !compact || focused || body !== ''
   // The box grows with its text, a picked mention included, from one line up to eight.
   useLayoutEffect(() => {
     const el = box.current
@@ -433,7 +437,15 @@ export function ReplyBox({ slug, parent, who, max, draft, onClose, onChange, aut
           so it has no tools on the left. While it is written in, it takes the comment box's focus ring. */}
       <div
         ref={frame}
-        className="relative rounded-md bg-surface shadow-[inset_0_0_0_1px_var(--line-field)] transition-shadow duration-[120ms] focus-within:shadow-[inset_0_0_0_1px_var(--focus),0_0_0_3px_color-mix(in_srgb,var(--focus)_22%,transparent)]"
+        data-expanded={expanded}
+        onFocus={() => setFocused(true)}
+        onBlur={(e) => {
+          if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setFocused(false)
+        }}
+        className={cn(
+          'relative rounded-md bg-surface shadow-[inset_0_0_0_1px_var(--line-field)] transition-shadow duration-[120ms] focus-within:shadow-[inset_0_0_0_1px_var(--focus),0_0_0_3px_color-mix(in_srgb,var(--focus)_22%,transparent)]',
+          !expanded && 'flex items-center',
+        )}
       >
         {/* One line to start, growing with what is typed up to eight lines, then scrolling. */}
         <textarea
@@ -445,9 +457,11 @@ export function ReplyBox({ slug, parent, who, max, draft, onClose, onChange, aut
           onKeyDown={onKey}
           rows={1}
           placeholder={placeholder}
-          className="block h-9 max-h-[180px] w-full resize-none bg-transparent px-3 py-2 text-label leading-5 text-text outline-none placeholder:text-faint"
+          // A click opens the box even when the focus was already here.
+          onClick={() => setFocused(true)}
+          className={cn('block h-9 max-h-[180px] w-full resize-none bg-transparent px-3 py-2 text-label leading-5 text-text outline-none placeholder:text-faint', !expanded && 'min-w-0 flex-1')}
         />
-        <div className="flex items-center justify-end gap-0.5 px-1.5 pt-1 pb-1.5 shadow-[inset_0_1px_0_var(--line)]">
+        <div className={cn('flex items-center justify-end gap-0.5', expanded ? 'px-1.5 pt-1 pb-1.5 shadow-[inset_0_1px_0_var(--line)]' : 'shrink-0 pr-1.5')}>
           <Tooltip label={submitLabel}>
             <Button type="submit" size="icon-sm" aria-label={submitLabel} aria-disabled={settling || undefined} disabled={add.isPending || text === '' || tooLong} className="rounded-full shadow-none [&_svg]:size-[15px]">
               <ArrowUp aria-hidden="true" />

@@ -162,6 +162,7 @@ export default function PinCard({ comment: c, drop, me, draft, focusReply, settl
           autoFocus={false}
           submitLabel="Send"
           placeholder="Reply…"
+          compact
           settling={settling}
           onChange={(typed) => draft.setReply(c.id, typed)}
           onEscape={() => onClose({ refocus: true })}

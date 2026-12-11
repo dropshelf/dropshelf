@@ -53,7 +53,7 @@ test('renders nothing without a rectangle', () => {
 
 test('places its child below and to the right of the pin, in the layer', () => {
   render(<Harness tracked={at(100, 100)} />)
-  expect(where()).toEqual({ left: '150px', top: '150px', side: 'below-right' })
+  expect(where()).toEqual({ left: '150px', top: '116px', side: 'below-right' })
   expect(screen.getByTestId('child')).toHaveTextContent('below-right')
   // The child takes presses; the layer around it lets them through to the page.
   expect(screen.getByTestId('child').parentElement).toHaveClass('pointer-events-auto')
@@ -64,22 +64,22 @@ test('renders nothing when the pin is out of view, unless told to hold', () => {
   expect(screen.queryByTestId('child')).toBeNull()
   r.rerender(<Harness tracked={at(100, -300, false)} hold />)
   // Held at the frame's top edge: the pin counts as at top 0.
-  expect(where()).toEqual({ left: '150px', top: `${16 + 0 + 26 + 8}px`, side: 'below-right' })
+  expect(where()).toEqual({ left: '150px', top: `${16 + 0}px`, side: 'below-right' })
 })
 
 test('follows a new rectangle', () => {
   const r = render(<Harness tracked={at(100, 100)} />)
   r.rerender(<Harness tracked={at(900, 600)} />)
-  expect(where()).toEqual({ left: `${16 + 900 - 8 - 360}px`, top: `${16 + 600 - 8 - 200}px`, side: 'above-left' })
+  expect(where()).toEqual({ left: `${16 + 900 - 8 - 360}px`, top: `${16 + 600 + 26 - 200}px`, side: 'above-left' })
 })
 
 test("adds the scroll of the frame's container", () => {
   render(<Harness tracked={at(100, 300)} />)
-  expect(where().top).toBe(`${16 + 300 + 26 + 8}px`)
+  expect(where().top).toBe(`${16 + 300}px`)
   // The stage scrolled by 120: the frame is that much higher in the layer.
   frameBox = { ...frameBox, top: 16 - 120 }
   fireEvent.scroll(screen.getByTestId('scroller'))
-  expect(where().top).toBe(`${16 - 120 + 300 + 26 + 8}px`)
+  expect(where().top).toBe(`${16 - 120 + 300}px`)
 })
 
 test('says how tall the stage is, for what it holds to size itself by', () => {

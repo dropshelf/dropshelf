@@ -43,15 +43,15 @@ function card(start: Partial<Props> = {}) {
 }
 const blurTo = (to: Node | null, from: HTMLElement) => ({ relatedTarget: to, currentTarget: from }) as unknown as FocusEvent
 
-test('the waits are 150 ms to open and 250 ms to cross', () => {
-  expect(OPEN_AFTER).toBe(150)
+test('the waits are 80 ms to open and 250 ms to cross', () => {
+  expect(OPEN_AFTER).toBe(80)
   expect(CROSS_WITHIN).toBe(250)
 })
 
-test('opens after 150 ms on a pin and not before', () => {
+test('opens after 80 ms on a pin and not before', () => {
   const c = card()
   c.hover('C1')
-  c.wait(149)
+  c.wait(79)
   expect(c.id).toBeNull()
   c.wait(1)
   expect(c.id).toBe('C1')
@@ -59,10 +59,10 @@ test('opens after 150 ms on a pin and not before', () => {
   expect(c.api.focusReply).toBe(false)
 })
 
-test('a pointer that leaves within 150 ms opens nothing', () => {
+test('a pointer that leaves within 80 ms opens nothing', () => {
   const c = card()
   c.hover('C1')
-  c.wait(100)
+  c.wait(60)
   c.hover(null)
   c.wait(500)
   expect(c.id).toBeNull()
