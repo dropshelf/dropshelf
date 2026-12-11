@@ -679,16 +679,17 @@ type Rect = { left: number; top: number; width: number; height: number }
 type Report = { id: string; rect: Rect | null; inView: boolean }
 const rects = (page: Page) => page.evaluate(() => window.dash.rects as Report[])
 const lastRect = async (page: Page) => (await rects(page)).at(-1) ?? null
-/** The box of a marker, or of the draft pin, measured where it is drawn. */
+/** The box of a marker, or of the draft pin, measured where it is drawn; null while it is not there. */
 function measured(frame: Frame, id: string) {
   return frame.evaluate((pinId) => {
     const host = [...document.documentElement.children].find((c) => c.shadowRoot?.querySelector('.pins'))!
-    const el = host.shadowRoot!.querySelector(pinId === 'draft' ? '.draft' : `.pin[data-id="${pinId}"]`)!
+    const el = host.shadowRoot!.querySelector(pinId === 'draft' ? '.draft' : `.pin[data-id="${pinId}"]`)
+    if (!el) return null
     const r = el.getBoundingClientRect()
     return { left: r.left, top: r.top, width: r.width, height: r.height }
   }, id)
 }
-const near = (a: Rect | null, b: Rect) => !!a && (['left', 'top', 'width', 'height'] as const).every((k) => Math.abs(a[k] - b[k]) <= 0.5)
+const near = (a: Rect | null, b: Rect | null) => !!a && !!b && (['left', 'top', 'width', 'height'] as const).every((k) => Math.abs(a[k] - b[k]) <= 0.5)
 function focusedMarker(frame: Frame) {
   return frame.evaluate(() => {
     const host = [...document.documentElement.children].find((c) => c.shadowRoot?.querySelector('.pins'))!
