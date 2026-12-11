@@ -8,6 +8,9 @@ export type PinSpec = { id: string; number: number; resolved: boolean; selector:
 export type Picked = { anchor: Anchor; at: { left: number; top: number } }
 export type Located = { found: boolean; visible: boolean }
 export type PinKey = 'm' | 'Escape'
+export type Rect = { left: number; top: number; width: number; height: number }
+/** The marker being tracked: a pin id or 'draft', its box in the frame's viewport, and whether it is in view. */
+export type Tracked = { id: string; rect: Rect | null; inView: boolean }
 
 export type PinBridge = {
   /** null while the handshake runs, false when the frame never answered or the bridge is disabled. */
@@ -15,11 +18,26 @@ export type PinBridge = {
   /** The frame's page key, from od:ready and od:navigated. */
   path: string | null
   located: Map<string, Located>
+  /** The pin the pointer or the keyboard's focus is on in the frame, one the viewer sent, or null. */
+  hovered: string | null
+  /** Where the tracked marker is, once the frame has said; null before, and after a reload or a page change. */
+  tracked: Tracked | null
   setMode: (on: boolean) => void
   setPins: (pins: PinSpec[]) => void
   focus: (id: string) => void
   onPicked: (fn: ((p: Picked) => void) | null) => void
-  onClicked: (fn: ((id: string) => void) | null) => void
+  /** Emphasises a pin's marker, or none. It never scrolls the page. */
+  highlight: (id: string | null) => void
+  /** Asks where a marker is from now on: a pin id, 'draft' for the draft pin, or null to stop. */
+  track: (id: string | null) => void
+  /** Hands the keyboard's focus back to a pin's marker. */
+  refocus: (id: string) => void
+  /** key is true when the marker was clicked from the keyboard. */
+  onClicked: (fn: ((id: string, key: boolean) => void) | null) => void
+  /** A press on the page itself, heard only while a marker is tracked. */
+  onPress: (fn: (() => void) | null) => void
+  /** The frame moved to another page of the drop without loading again. */
+  onNavigated: (fn: (() => void) | null) => void
   onKey: (fn: ((key: PinKey) => void) | null) => void
   /** The frame's onLoad: every load, a reload or a move to another page, starts the handshake again. */
   onFrameLoad: () => void
@@ -34,7 +52,13 @@ const GIVE_UP_AFTER = 2000
  * accepts a message only from the frame's own window and the drop's origin: the drop's JavaScript runs
  * beside the script and can post anything, so nothing else is trusted. What it sends the frame is ids,
  * numbers, resolved flags and selectors, never comment text. The mode and pins last set are sent again
- * whenever the frame answers, so a reload keeps them.
+ * whenever the frame answers, so a reload keeps them. What is highlighted and tracked is not: both
+ * belong to a page that is gone, so a reload and a page change forget them.
+ *
+ * What the frame says about a marker is checked as data too. A hover counts only for a pin the viewer
+ * sent. A box counts only for the marker being tracked, with finite numbers, and is held to the
+ * frame's own size, so nothing drawn from it can land elsewhere in the dashboard. None of it can
+ * cause a write.
  */
 export function usePinBridge(frame: RefObject<HTMLIFrameElement | null>, dropUrl: string, enabled: boolean): PinBridge {
   const origin = originOf(dropUrl)
@@ -47,7 +71,17 @@ export function usePinBridge(frame: RefObject<HTMLIFrameElement | null>, dropUrl
   const [located, setLocated] = useState<Map<string, Located>>(() => new Map())
   const mode = useRef(false)
   const pins = useRef<PinSpec[]>([])
-  const handlers = useRef<{ picked: ((p: Picked) => void) | null; clicked: ((id: string) => void) | null; key: ((k: PinKey) => void) | null }>({ picked: null, clicked: null, key: null })
+  const [hovered, setHovered] = useState<string | null>(null)
+  const [tracked, setTracked] = useState<Tracked | null>(null)
+  const trackId = useRef<string | null>(null)
+  const highlighted = useRef<string | null>(null)
+  const handlers = useRef<{
+    picked: ((p: Picked) => void) | null
+    clicked: ((id: string, key: boolean) => void) | null
+    key: ((k: PinKey) => void) | null
+    press: (() => void) | null
+    navigated: (() => void) | null
+  }>({ picked: null, clicked: null, key: null, press: null, navigated: null })
   const ready = useRef(false)
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
 
@@ -62,11 +96,20 @@ export function usePinBridge(frame: RefObject<HTMLIFrameElement | null>, dropUrl
     timer.current = null
   }
 
+  // What was pointed at and tracked belonged to the page that was showing.
+  const forget = () => {
+    trackId.current = null
+    highlighted.current = null
+    setTracked(null)
+    setHovered(null)
+  }
+
   const onFrameLoad = useCallback(() => {
     stop()
     ready.current = false
     setAvailable(null)
     setLocated(new Map())
+    forget()
     if (!enabled || !origin) return
     const t0 = Date.now()
     const hello = () => {
@@ -98,7 +141,27 @@ export function usePinBridge(frame: RefObject<HTMLIFrameElement | null>, dropUrl
           if (pins.current.length) send({ type: 'od:pins', pins: pins.current })
           break
         case 'od:navigated':
-          if (typeof d.path === 'string') setPath(d.path)
+          if (typeof d.path === 'string') {
+            setPath(d.path)
+            forget()
+            handlers.current.navigated?.()
+          }
+          break
+        case 'od:hover':
+          if (d.id === null) setHovered(null)
+          else if (typeof d.id === 'string' && pins.current.some((p) => p.id === d.id)) setHovered(d.id)
+          break
+        case 'od:rect': {
+          if (trackId.current === null || d.id !== trackId.current) break
+          const id = trackId.current
+          const rect = d.rect === null ? null : rectIn(d.rect, frame.current)
+          if (rect === undefined) break
+          const next: Tracked = { id, rect, inView: rect !== null && !!d.inView }
+          setTracked((was) => (was && sameTracked(was, next) ? was : next))
+          break
+        }
+        case 'od:press':
+          if (trackId.current !== null) handlers.current.press?.()
           break
         case 'od:located':
           if (Array.isArray(d.results)) {
@@ -112,7 +175,7 @@ export function usePinBridge(frame: RefObject<HTMLIFrameElement | null>, dropUrl
           if (isPlace(d.at) && typeof d.anchor === 'object' && d.anchor !== null) handlers.current.picked?.({ anchor: d.anchor as Anchor, at: { left: d.at.left, top: d.at.top } })
           break
         case 'od:clicked':
-          handlers.current.clicked?.(String(d.id))
+          handlers.current.clicked?.(String(d.id), d.key === true)
           break
         case 'od:key':
           if (d.key === 'm' || d.key === 'Escape') handlers.current.key?.(d.key)
@@ -138,22 +201,67 @@ export function usePinBridge(frame: RefObject<HTMLIFrameElement | null>, dropUrl
       // Field by field, so nothing a caller adds to a spec ever reaches the frame.
       pins.current = list.map(({ id, number, resolved, selector, tag, text, point }) => ({ id, number, resolved, selector, tag, text, ...(point ? { point: { x: point.x, y: point.y } } : {}) }))
       send({ type: 'od:pins', pins: pins.current })
+      setHovered((was) => (was !== null && !pins.current.some((p) => p.id === was) ? null : was))
     },
     [send],
   )
+  const highlight = useCallback(
+    (id: string | null) => {
+      if (highlighted.current === id) return
+      highlighted.current = id
+      send({ type: 'od:highlight', id })
+    },
+    [send],
+  )
+  const track = useCallback(
+    (id: string | null) => {
+      if (trackId.current === id) return
+      trackId.current = id
+      setTracked(null)
+      send({ type: 'od:track', id })
+    },
+    [send],
+  )
+  const refocus = useCallback((id: string) => send({ type: 'od:refocus', id }), [send])
   const focus = useCallback((id: string) => send({ type: 'od:focus', id }), [send])
   const onPicked = useCallback((fn: ((p: Picked) => void) | null) => void (handlers.current.picked = fn), [])
-  const onClicked = useCallback((fn: ((id: string) => void) | null) => void (handlers.current.clicked = fn), [])
+  const onClicked = useCallback((fn: ((id: string, key: boolean) => void) | null) => void (handlers.current.clicked = fn), [])
+  const onPress = useCallback((fn: (() => void) | null) => void (handlers.current.press = fn), [])
+  const onNavigated = useCallback((fn: (() => void) | null) => void (handlers.current.navigated = fn), [])
   const onKey = useCallback((fn: ((k: PinKey) => void) | null) => void (handlers.current.key = fn), [])
 
   const available = settledFor === '' ? false : settled.for === settledFor ? settled.value : null
-  return { available, path, located, setMode, setPins, focus, onPicked, onClicked, onKey, onFrameLoad }
+  return { available, path, located, hovered, tracked, setMode, setPins, focus, highlight, track, refocus, onPicked, onClicked, onPress, onNavigated, onKey, onFrameLoad }
 }
 
 function isPlace(v: unknown): v is { left: number; top: number } {
   if (typeof v !== 'object' || v === null) return false
   const p = v as Record<string, unknown>
   return typeof p.left === 'number' && Number.isFinite(p.left) && typeof p.top === 'number' && Number.isFinite(p.top)
+}
+
+/** The largest a marker's box may be: a marker is 26px, and nothing is drawn from a box that claims more. */
+const MAX_BOX = 200
+
+/**
+ * rectIn checks a box the frame reported and holds it to the frame: undefined when it is not four
+ * finite numbers, else the box with its size within 0 and MAX_BOX and its place no further out than
+ * just past the frame's own edges.
+ */
+function rectIn(v: unknown, frame: HTMLIFrameElement | null): Rect | undefined {
+  if (typeof v !== 'object' || v === null) return undefined
+  const r = v as Record<string, unknown>
+  const n = [r.left, r.top, r.width, r.height]
+  if (!n.every((x): x is number => typeof x === 'number' && Number.isFinite(x))) return undefined
+  const clamp = (x: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, x)) + 0
+  const width = clamp(n[2], 0, MAX_BOX)
+  const height = clamp(n[3], 0, MAX_BOX)
+  return { left: clamp(n[0], -width, frame?.clientWidth ?? 0), top: clamp(n[1], -height, frame?.clientHeight ?? 0), width, height }
+}
+
+function sameTracked(a: Tracked, b: Tracked): boolean {
+  if (a.id !== b.id || a.inView !== b.inView || (a.rect === null) !== (b.rect === null)) return false
+  return a.rect === null || b.rect === null || (a.rect.left === b.rect.left && a.rect.top === b.rect.top && a.rect.width === b.rect.width && a.rect.height === b.rect.height)
 }
 
 function originOf(url: string): string | null {
