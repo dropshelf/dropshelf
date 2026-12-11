@@ -1,7 +1,9 @@
 import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, expect, test, vi } from 'vitest'
-import type { ComponentProps } from 'react'
+import { act } from '@testing-library/react'
+import { useEffect, type ComponentProps } from 'react'
+import { useCommentDraft, type CommentDraft } from './useCommentDraft'
 import CommentsView from './Comments'
 import { useThread, type ThreadPins } from './useThread'
 import { useDrops } from '../../api/queries'
@@ -21,9 +23,13 @@ afterEach(() => {
  * Comments is the thread as the viewer mounts it: the thread and its pins come from useThread, held
  * above the panel, and the component draws them. pins is the frame's side, given while pins can show.
  */
-function Comments({ pins, ...props }: Omit<ComponentProps<typeof CommentsView>, 'thread'> & { pins?: ThreadPins }) {
+function Comments({ pins, onDraft, ...props }: Omit<ComponentProps<typeof CommentsView>, 'thread' | 'draft'> & { pins?: ThreadPins; onDraft?: (d: CommentDraft) => void }) {
   const thread = useThread(props.drop.slug, pins)
-  return <CommentsView {...props} thread={thread} />
+  const draft = useCommentDraft(props.drop.slug)
+  useEffect(() => {
+    onDraft?.(draft)
+  })
+  return <CommentsView {...props} thread={thread} draft={draft} />
 }
 
 const me: User = { id: 'B', email: 'bob@example.com', name: 'Bob', admin: false, bio: '', avatarUrl: null }
@@ -751,4 +757,52 @@ test('taking back the last of a reaction leaves the focus on React', async () =>
   await userEvent.click(await screen.findByRole('button', { name: '❤️ 1, you reacted. Press to take yours back.' }))
   await waitFor(() => expect(screen.queryByRole('button', { name: /^❤️/ })).not.toBeInTheDocument())
   expect(screen.getByRole('button', { name: "Add a reaction to Zed's comment" })).toHaveFocus()
+})
+
+// The draft is the viewer's, so the box at a spot on the page and this box are one draft.
+function withDraft() {
+  const got: { draft: CommentDraft | null } = { draft: null }
+  renderApp(<Comments drop={drop} me={me} onDraft={(d) => (got.draft = d)} />)
+  return () => got.draft!
+}
+
+test('the box shows the draft it is given and writes to it', async () => {
+  server()
+  const draft = withDraft()
+  const box = await screen.findByRole('textbox', { name: 'Add a comment' })
+  act(() => {
+    draft().setBody('Written elsewhere')
+    draft().setChangeRequest(true)
+  })
+  expect(box).toHaveValue('Written elsewhere')
+  expect(screen.getByRole('button', { name: 'Change request' })).toHaveAttribute('aria-pressed', 'true')
+  await userEvent.type(box, ', then here')
+  await waitFor(() => expect(draft().body).toBe('Written elsewhere, then here'))
+  await userEvent.click(screen.getByRole('button', { name: 'Change request' }))
+  await waitFor(() => expect(draft().changeRequest).toBe(false))
+})
+
+test('a reply draft set elsewhere is in the reply box when Reply is pressed', async () => {
+  server()
+  const draft = withDraft()
+  const card = (await screen.findByText('Theirs')).closest('li')!
+  act(() => draft().setReply('C2', 'Half a reply'))
+  await userEvent.click(within(card).getByRole('button', { name: /^Reply to/ }))
+  expect(await within(card).findByRole('textbox', { name: /^Reply to/ })).toHaveValue('Half a reply')
+  // Left by Esc, what it holds goes back to the draft.
+  await userEvent.type(within(card).getByRole('textbox', { name: /^Reply to/ }), ', more')
+  await userEvent.keyboard('{Escape}')
+  await waitFor(() => expect(draft().replies.C2).toBe('Half a reply, more'))
+})
+
+test('a post clears the draft', async () => {
+  server()
+  const draft = withDraft()
+  await userEvent.type(await screen.findByRole('textbox', { name: 'Add a comment' }), 'Posted from the panel')
+  await userEvent.click(screen.getByRole('button', { name: 'Change request' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Post' }))
+  await screen.findByText('Posted from the panel')
+  await waitFor(() => expect(draft().body).toBe(''))
+  expect(draft().changeRequest).toBe(false)
+  expect(draft().picked).toEqual([])
 })

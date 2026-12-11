@@ -13,6 +13,7 @@ import CommentCard from './CommentCard'
 import { useMentions } from './useMentions'
 import TitleCount from '../ui/TitleCount'
 import type { Thread, ThreadPins } from './useThread'
+import type { CommentDraft } from './useCommentDraft'
 
 export type { ThreadPins }
 
@@ -68,10 +69,12 @@ const reducedMotion = () => typeof window !== 'undefined' && !!window.matchMedia
  * component tells it which resolved comments are open, whose pins are drawn too, and stops saying so
  * when it goes.
  */
-export default function Comments({ drop, me, thread, focusBox = false, highlight, highlightKey, aboveList, boxPin, heading = true }: {
+export default function Comments({ drop, me, thread, draft, focusBox = false, highlight, highlightKey, aboveList, boxPin, heading = true }: {
   drop: Drop
   me: User
   thread: Thread
+  /** The comment being written and the replies left unfinished, held above so another box can share them. */
+  draft: CommentDraft
   focusBox?: boolean
   highlight?: string
   /** highlightKey changes each time highlight is asked for, so the same comment can be brought back into view. */
@@ -110,16 +113,9 @@ export default function Comments({ drop, me, thread, focusBox = false, highlight
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [markKey])
   const add = useAddComment(drop.slug)
-  const [body, setBody] = useState('')
-  const mentions = useMentions(drop.slug, box, body, setBody)
-  const [changeRequest, setChangeRequest] = useState(false)
+  const { body, setBody, changeRequest, setChangeRequest } = draft
+  const mentions = useMentions(drop.slug, box, body, setBody, [], draft)
   const [focused, setFocused] = useState(false)
-  // Replies typed and left by clicking away, by the comment they answer, so Reply brings them back.
-  const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({})
-  const clearBox = () => {
-    setBody('')
-    setChangeRequest(false)
-  }
   // The one open reply box, by the comment it answers.
   const [replyTo, setReplyTo] = useState<string | null>(null)
   // A comment a notification opened may be on a later page: read on until it is found or the thread
@@ -157,7 +153,7 @@ export default function Comments({ drop, me, thread, focusBox = false, highlight
       { body: text, changeRequest, anchor, mentions: mentions.ids(text) },
       {
         onSuccess: () => {
-          clearBox()
+          draft.clear()
           mentions.reset()
           if (anchor) boxPin?.onPosted(anchor)
         },
@@ -303,9 +299,9 @@ export default function Comments({ drop, me, thread, focusBox = false, highlight
                   parent={c}
                   who={c.author.name || c.author.email}
                   max={max}
-                  draft={replyDrafts[c.id] ?? ''}
-                  onClose={(draft) => {
-                    setReplyDrafts((d) => ({ ...d, [c.id]: draft }))
+                  draft={draft.replies[c.id] ?? ''}
+                  onClose={(left) => {
+                    draft.setReply(c.id, left)
                     setReplyTo(null)
                   }}
                 />
@@ -327,9 +323,10 @@ export default function Comments({ drop, me, thread, focusBox = false, highlight
  * ReplyBox is the box under a comment's last reply: focused when it opens, Post reply sends the
  * trimmed body with the parent's id. There is no Cancel: Esc or a click anywhere outside the box puts
  * it away, keeping what was typed, which comes back when Reply is pressed again. After a post or Esc
- * the focus goes back to the Reply button that opened it.
+ * the focus goes back to the Reply button that opened it. autoFocus false leaves the focus where it
+ * is when the box appears, for a box that is shown without being asked for.
  */
-function ReplyBox({ slug, parent, who, max, draft, onClose }: { slug: string; parent: Comment; who: string; max: number | undefined; draft: string; onClose: (draft: string) => void }) {
+export function ReplyBox({ slug, parent, who, max, draft, onClose, autoFocus = true }: { slug: string; parent: Comment; who: string; max: number | undefined; draft: string; onClose: (draft: string) => void; autoFocus?: boolean }) {
   const id = useId()
   const box = useRef<HTMLTextAreaElement>(null)
   const add = useAddComment(slug)
@@ -346,8 +343,11 @@ function ReplyBox({ slug, parent, who, max, draft, onClose }: { slug: string; pa
   }, [body])
   // Focused when it opens, and brought whole into view, its Post reply included.
   useEffect(() => {
+    if (!autoFocus) return
     box.current?.focus({ preventScroll: true })
     frame.current?.scrollIntoView?.({ block: 'nearest', behavior: reducedMotion() ? 'auto' : 'smooth' })
+    // Only as it opens.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
   const text = body.trim()
   const tooLong = max !== undefined && byteLength(text) > max

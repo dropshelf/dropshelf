@@ -1,6 +1,7 @@
 import type { Drop, Instance, User, Version } from '../../api/types'
 import Comments, { type BoxPin } from '../drop/Comments'
 import type { Thread } from '../drop/useThread'
+import type { CommentDraft } from '../drop/useCommentDraft'
 import type { OpenWhere } from '../drops/state'
 import * as Tabs from '../ui/Tabs'
 import AgentHint from './AgentHint'
@@ -37,6 +38,7 @@ export default function Panel({
   onRenamed,
   boxPin,
   thread,
+  draft,
 }: {
   drop: Drop
   me: User
@@ -60,6 +62,8 @@ export default function Panel({
   boxPin?: BoxPin
   /** thread is the drop's comments and their pins, which the viewer holds so pins outlive the panel. */
   thread: Thread
+  /** draft is the comment being written, which the viewer holds so the box on the page shares it. */
+  draft: CommentDraft
 }) {
   const mine = drop.owner.id === me.id
   const shown = tab === 'settings' && !edit ? 'comments' : tab
@@ -89,7 +93,7 @@ export default function Panel({
         </div>
         <Tabs.Content value="comments" className={body}>
           <div className="p-4">
-            <Comments drop={drop} me={me} focusBox={where === 'comments' && !comment} highlight={comment} highlightKey={commentKey} aboveList={<AgentHint drop={drop} me={me} />} boxPin={boxPin} thread={thread} heading={false} />
+            <Comments drop={drop} me={me} focusBox={where === 'comments' && !comment} highlight={comment} highlightKey={commentKey} aboveList={<AgentHint drop={drop} me={me} />} boxPin={boxPin} thread={thread} draft={draft} heading={false} />
           </div>
         </Tabs.Content>
         <Tabs.Content value="versions" className={body}>

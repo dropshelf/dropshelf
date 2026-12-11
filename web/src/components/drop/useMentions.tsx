@@ -1,8 +1,9 @@
-import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from 'react'
+import { useId, useLayoutEffect, useRef, useState, type Dispatch, type KeyboardEvent, type ReactNode, type RefObject, type SetStateAction } from 'react'
 import { useMentionable } from '../../api/queries'
 import type { Owner } from '../../api/types'
 import Avatar from '../ui/Avatar'
 import { cn } from '../ui/cn'
+import type { PickedPerson } from './useCommentDraft'
 
 const labelOf = (o: Owner) => o.name || o.email
 const MAX = 10
@@ -43,11 +44,17 @@ function trigger(text: string, caret: number): { start: number; query: string } 
  * list under it inside a relative box, and calls reset() after a post. open says the list is up, so
  * Esc can close it rather than the reply box or the viewer. initial is the people an edited comment
  * already tags, counted as picked, so they stay tagged while their @Name stays in the text.
+ *
+ * store is for two boxes on one text: given it, who was picked is kept there and not here, so a
+ * person picked in one box is tagged when the comment is posted from the other, and reset() clears
+ * it for both.
  */
-export function useMentions(slug: string, box: RefObject<HTMLTextAreaElement | null>, value: string, setValue: (v: string) => void, initial: Owner[] = []) {
+export function useMentions(slug: string, box: RefObject<HTMLTextAreaElement | null>, value: string, setValue: (v: string) => void, initial: Owner[] = [], store?: { picked: PickedPerson[]; setPicked: Dispatch<SetStateAction<PickedPerson[]>> }) {
   const listId = useId()
   const [caret, setCaret] = useState(0)
-  const [picked, setPicked] = useState<{ id: string; label: string }[]>(() => initial.map((o) => ({ id: o.id, label: labelOf(o) })))
+  const [own, setOwn] = useState<PickedPerson[]>(() => initial.map((o) => ({ id: o.id, label: labelOf(o) })))
+  const picked = store ? store.picked : own
+  const setPicked = store ? store.setPicked : setOwn
   const [index, setIndex] = useState(0)
   // The @ that Esc closed stays closed until the caret moves to another one.
   const [dismissed, setDismissed] = useState<number | null>(null)

@@ -22,6 +22,7 @@ import Stage, { type Width } from './Stage'
 import { framable, stageUrl } from './stageAddress'
 import { useCommentMode } from './useCommentMode'
 import { useThread } from '../drop/useThread'
+import { useCommentDraft } from '../drop/useCommentDraft'
 import ViewerHeader from './ViewerHeader'
 import type { OpenWhere } from '../drops/state'
 
@@ -140,6 +141,8 @@ export default function Viewer({ slug, order, page, me, instance }: { slug: stri
   const comments = useCommentMode({ frame, drop: drop.data, slug, preview, onClose: close, onPinClicked: openComment, onAttach: openPanel })
   // The thread and its pins are held here, above the panel, so pins stay on the page while it is closed.
   const thread = useThread(slug, comments.pins)
+  // So is the comment being written: the panel's box and the box at a spot are one draft.
+  const draft = useCommentDraft(slug)
 
 
   const opts = { within: content }
@@ -359,6 +362,7 @@ export default function Viewer({ slug, order, page, me, instance }: { slug: stri
                       onPreview={setPreview}
                       boxPin={comments.boxPin}
                       thread={thread}
+                      draft={draft}
                       onDeleted={close}
                       onRenamed={(next) => void navigate(`/drops/${encodeURIComponent(next)}#settings`, { state: { page }, replace: true })}
                     />
