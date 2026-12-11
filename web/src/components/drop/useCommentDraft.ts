@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState, type Dispatch, type SetStateAction } from 'react'
+import { useCallback, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react'
 
 export type PickedPerson = { id: string; label: string }
 
@@ -15,8 +15,11 @@ export type CommentDraft = {
   /** The people picked from the @ list, shared by every box that edits this draft. */
   picked: PickedPerson[]
   setPicked: Dispatch<SetStateAction<PickedPerson[]>>
-  /** After a post: the text, the toggle and the picked people. */
-  clear: () => void
+  /**
+   * After a post: the text, the toggle and the picked people. Given the text that was sent, it
+   * clears only if the draft still holds it, so what was typed while the post was sending is kept.
+   */
+  clear: (sent?: string) => void
   /** Replies typed and left, by the comment they answer. */
   replies: Record<string, string>
   setReply: (commentId: string, text: string) => void
@@ -25,19 +28,30 @@ export type CommentDraft = {
 /** useCommentDraft holds one drop's draft. A new drop starts with an empty one. */
 export function useCommentDraft(slug: string): CommentDraft {
   const [body, setBody] = useState('')
+  // The text as of now, for a post that lands after its box has gone.
+  const now = useRef('')
+  useLayoutEffect(() => {
+    now.current = body
+  })
   const [changeRequest, setChangeRequest] = useState(false)
   const [picked, setPicked] = useState<PickedPerson[]>([])
   const [replies, setReplies] = useState<Record<string, string>>({})
-  const clear = useCallback(() => {
-    setBody('')
-    setChangeRequest(false)
-    setPicked([])
-  }, [])
+  const clear = useCallback(
+    (sent?: string) => {
+      if (sent !== undefined && now.current.trim() !== sent) return
+      setBody('')
+      setChangeRequest(false)
+      setPicked([])
+    },
+    [],
+  )
   const setReply = useCallback((commentId: string, text: string) => setReplies((d) => (d[commentId] === text ? d : { ...d, [commentId]: text })), [])
   const [slugSeen, setSlugSeen] = useState(slug)
   if (slugSeen !== slug) {
     setSlugSeen(slug)
-    clear()
+    setBody('')
+    setChangeRequest(false)
+    setPicked([])
     setReplies({})
   }
   return useMemo(() => ({ body, setBody, changeRequest, setChangeRequest, picked, setPicked, clear, replies, setReply }), [body, changeRequest, picked, clear, replies, setReply])

@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
-import type { Drop, Version } from '../../api/types'
+import type { Anchor, Drop, Version } from '../../api/types'
 import type { BoxPin } from '../drop/Comments'
 import type { ThreadPins } from '../drop/useThread'
-import { usePinBridge, type Picked } from './usePinBridge'
+import { usePinBridge, type Picked, type Tracked } from './usePinBridge'
 
 export type CommentMode = {
   /** Picking a spot on the website: the crosshair and the hint are on. */
@@ -22,7 +22,20 @@ export type CommentMode = {
   toggle: () => void
   /** Esc steps out one layer at a time: picking, then the attached spot. It reports whether it did. */
   escape: () => boolean
+  /** The spot a pick attached, for the box beside it on the page. */
+  spot: { anchor: Anchor; label: string } | null
+  /** Drops the spot: the box's Cancel. */
+  clearSpot: () => void
+  /** A comment was posted with this spot; one picked since stays attached. */
+  posted: (anchor: Anchor) => void
+  /** The viewport is at least 760px wide, so the panel is beside the website and a box fits at the spot. */
+  wide: boolean
+  /** Where the tracked pin is in the frame, for what is drawn beside it. */
+  tracked: Tracked | null
 }
+
+const WIDE = '(min-width: 760px)'
+const isWide = () => typeof window === 'undefined' || typeof window.matchMedia !== 'function' || window.matchMedia(WIDE).matches
 
 /**
  * useCommentMode is how a pinned comment is placed (design 2026-10-24 section 16): the pin icon in the
@@ -35,17 +48,21 @@ export type CommentMode = {
  * reloads or stops answering, all drop the spot; closing the viewer unmounts it.
  *
  * onClose is the viewer's close, for Esc pressed in the frame with nothing left to step out of;
- * onPinClicked opens the comment of a pin clicked on the website; onAttach opens the panel when a spot
- * is attached, so the comment box is there to write in.
+ * onPinClicked opens the comment of a pin clicked on the website. onAttach hears a spot being
+ * attached, and whether the viewport is wide: wide, a box opens beside the spot (the frame is asked
+ * to report the draft pin's place, and the viewer draws the box there); under 760px the panel is a
+ * sheet and the viewer opens it, so its comment box is there to write in. onSpotLost hears a spot
+ * that went because its page did, a load or a route change, so text written for it can be shown kept.
  */
-export function useCommentMode({ frame, drop, slug, preview, onClose, onPinClicked, onAttach }: {
+export function useCommentMode({ frame, drop, slug, preview, onClose, onPinClicked, onAttach, onSpotLost }: {
   frame: RefObject<HTMLIFrameElement | null>
   drop: Drop | undefined
   slug: string
   preview: Version | null
   onClose: () => void
   onPinClicked: (id: string) => void
-  onAttach: () => void
+  onAttach: (wide: boolean) => void
+  onSpotLost?: () => void
 }): CommentMode {
   const [picking, setPicking] = useState(false)
   // The spot a pick attached, posted with the next comment.
@@ -98,7 +115,27 @@ export function useCommentMode({ frame, drop, slug, preview, onClose, onPinClick
     setFrameAt(null)
   }
 
-  const { setMode, onPicked, onKey, onClicked, onNavigated, setPins, focus, path, located, onFrameLoad: bridgeLoad } = bridge
+  const { setMode, onPicked, onKey, onClicked, onNavigated, setPins, focus, track, path, located, onFrameLoad: bridgeLoad } = bridge
+
+  const [wide, setWide] = useState(isWide)
+  useEffect(() => {
+    if (typeof window.matchMedia !== 'function') return
+    const media = window.matchMedia(WIDE)
+    const heard = () => setWide(media.matches)
+    heard()
+    media.addEventListener('change', heard)
+    return () => media.removeEventListener('change', heard)
+  }, [])
+  // The box beside a spot is placed by the draft pin, which the frame reports while it is asked to.
+  const hasSpot = attached !== null
+  useEffect(() => {
+    track(hasSpot && wide ? 'draft' : null)
+  }, [hasSpot, wide, track])
+  // Whether a spot is attached as of the last render, for a page change that takes it away.
+  const spotNow = useRef(false)
+  useLayoutEffect(() => {
+    spotNow.current = hasSpot
+  }, [hasSpot])
   // Whether picking is on as of the last render, for a pick that crosses an M or Esc on its way here.
   const pickingNow = useRef(false)
   useLayoutEffect(() => {
@@ -142,7 +179,7 @@ export function useCommentMode({ frame, drop, slug, preview, onClose, onPinClick
       }
       setAttached(p)
       setPicking(false)
-      onAttach()
+      onAttach(isWide())
     })
     onKey((k) => {
       if (k === 'm') toggle()
@@ -152,6 +189,7 @@ export function useCommentMode({ frame, drop, slug, preview, onClose, onPinClick
     // A route change inside the page (a single-page site) shows another page without a load: the
     // spot belonged to the page that was showing, so it goes, as it does on a load.
     onNavigated(() => {
+      if (spotNow.current) onSpotLost?.()
       setPicking(false)
       setAttached(null)
     })
@@ -161,14 +199,19 @@ export function useCommentMode({ frame, drop, slug, preview, onClose, onPinClick
       onClicked(null)
       onNavigated(null)
     }
-  }, [onPicked, onKey, onClicked, onNavigated, toggle, escape, onClose, onPinClicked, onAttach, setMode])
+  }, [onPicked, onKey, onClicked, onNavigated, toggle, escape, onClose, onPinClicked, onAttach, onSpotLost, setMode])
 
   // A reload or a move to another page starts over: whatever was selected is gone with the old page.
   const onFrameLoad = useCallback(() => {
+    if (spotNow.current) onSpotLost?.()
     setPicking(false)
     setAttached(null)
     bridgeLoad()
-  }, [bridgeLoad])
+  }, [bridgeLoad, onSpotLost])
+  const clearSpot = useCallback(() => setAttached(null), [])
+  // Only the spot that was posted: one picked while the post was sending stays attached.
+  const posted = useCallback((sent: Anchor) => setAttached((a) => (a && a.anchor === sent ? null : a)), [])
+  const spot = useMemo(() => (attached ? { anchor: attached.anchor, label: spotLabel(attached.anchor) } : null), [attached])
 
   const pins = useMemo<ThreadPins | undefined>(
     () =>
@@ -201,17 +244,21 @@ export function useCommentMode({ frame, drop, slug, preview, onClose, onPinClick
       ? {
           state: picking && canPin ? 'picking' : attached ? 'attached' : 'off',
           unavailable,
-          attachment: attached ? { anchor: attached.anchor, label: spotLabel(attached.anchor) } : null,
+          attachment: spot,
           onClick: toggle,
-          onClear: () => setAttached(null),
-          // Only the spot that was posted: one picked while the post was sending stays attached.
-          onPosted: (posted) => setAttached((a) => (a && a.anchor === posted ? null : a)),
+          onClear: clearSpot,
+          onPosted: posted,
         }
       : undefined,
     onFrameLoad,
     frameAt: frameAt ?? undefined,
     toggle,
     escape,
+    spot: canPin ? spot : null,
+    clearSpot,
+    posted,
+    wide,
+    tracked: bridge.tracked,
   }
 }
 

@@ -47,7 +47,7 @@ function trigger(text: string, caret: number): { start: number; query: string } 
  *
  * store is for two boxes on one text: given it, who was picked is kept there and not here, so a
  * person picked in one box is tagged when the comment is posted from the other, and reset() clears
- * it for both.
+ * it for both. Each box has its own list, so with a store only the box that has the focus shows it.
  */
 export function useMentions(slug: string, box: RefObject<HTMLTextAreaElement | null>, value: string, setValue: (v: string) => void, initial: Owner[] = [], store?: { picked: PickedPerson[]; setPicked: Dispatch<SetStateAction<PickedPerson[]>> }) {
   const listId = useId()
@@ -56,6 +56,7 @@ export function useMentions(slug: string, box: RefObject<HTMLTextAreaElement | n
   const picked = store ? store.picked : own
   const setPicked = store ? store.setPicked : setOwn
   const [index, setIndex] = useState(0)
+  const [focused, setFocused] = useState(false)
   // The @ that Esc closed stays closed until the caret moves to another one.
   const [dismissed, setDismissed] = useState<number | null>(null)
   // Where the caret goes once a pick's text is on screen, before anything else can be typed.
@@ -75,7 +76,7 @@ export function useMentions(slug: string, box: RefObject<HTMLTextAreaElement | n
     return [...new Set(picked.filter((p) => found.has(p.label)).map((p) => p.id))].slice(0, MAX)
   }
   // A comment tags at most ten people, so with ten in the text the list does not offer an eleventh.
-  const wanted = t !== null && t.start !== dismissed && ids(value).length < MAX
+  const wanted = t !== null && t.start !== dismissed && ids(value).length < MAX && (!store || focused)
   const people = useMentionable(slug, t?.query ?? '', wanted)
   const items = (wanted && people.data) || []
   const open = items.length > 0
@@ -158,6 +159,8 @@ export function useMentions(slug: string, box: RefObject<HTMLTextAreaElement | n
       onKeyUp: track,
       onClick: track,
       onInput: track,
+      onFocus: () => setFocused(true),
+      onBlur: () => setFocused(false),
     },
     onKeyDown,
     ids,

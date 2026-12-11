@@ -1,8 +1,7 @@
-import { screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, expect, test, vi } from 'vitest'
-import { act } from '@testing-library/react'
-import { useEffect, type ComponentProps } from 'react'
+import { useEffect, useState, type ComponentProps } from 'react'
 import { useCommentDraft, type CommentDraft } from './useCommentDraft'
 import CommentsView from './Comments'
 import { useThread, type ThreadPins } from './useThread'
@@ -67,7 +66,7 @@ const people = [
  * parameter because the cap is the instance's, and the byte test needs one small enough to cross with
  * a word.
  */
-function server(opts: { maxCommentBytes?: number; items?: Comment[]; people?: typeof people; hold?: (q: string) => Promise<void> | undefined; unread?: boolean; refuseReactions?: boolean; refuse?: string; gate?: Promise<void> } = {}) {
+function server(opts: { maxCommentBytes?: number; items?: Comment[]; people?: typeof people; hold?: (q: string) => Promise<void> | undefined; unread?: boolean; refuseReactions?: boolean; refuse?: string; gate?: Promise<void>; holdPost?: Promise<void> } = {}) {
   const calls: Call[] = []
   let items = opts.items ?? [mine, theirs]
   const offered = opts.people ?? people
@@ -89,6 +88,7 @@ function server(opts: { maxCommentBytes?: number; items?: Comment[]; people?: ty
         return new Response(JSON.stringify({ items: offered.filter((o) => o.name.toLowerCase().includes(q) || o.email.includes(q)).slice(0, 8) }))
       }
       if (url === '/api/v1/drops/lunch/comments' && method === 'POST') {
+        await opts.holdPost
         const sent = JSON.parse(init?.body as string) as { body: string; parentId?: string; mentions?: string[] }
         const c: Comment = { id: `C${items.length + 10}`, author: { id: me.id, email: me.email, name: me.name }, body: sent.body, createdAt: new Date().toISOString(), parentId: sent.parentId ?? null, replies: [], version: null, resolved: null, via: null, anchor: null, number: null, editedAt: null, reactions: [], changeRequest: (sent as { changeRequest?: boolean }).changeRequest ?? false, mentions: offered.filter((o) => sent.mentions?.includes(o.id)) }
         // The server pages by top-level comment and nests replies under their parent.
@@ -805,4 +805,60 @@ test('a post clears the draft', async () => {
   await waitFor(() => expect(draft().body).toBe(''))
   expect(draft().changeRequest).toBe(false)
   expect(draft().picked).toEqual([])
+})
+
+// The draft outlives the thread's view: the panel can close, or show another tab, at any moment.
+function Shown({ onDraft }: { onDraft: (d: CommentDraft) => void }) {
+  const [show, setShow] = useState(true)
+  const thread = useThread('lunch', undefined)
+  const draft = useCommentDraft('lunch')
+  useEffect(() => {
+    onDraft(draft)
+  })
+  return (
+    <>
+      <button onClick={() => setShow((v) => !v)}>Toggle panel</button>
+      {show && <CommentsView drop={drop} me={me} thread={thread} draft={draft} />}
+    </>
+  )
+}
+
+test('a post that lands after the thread is put away still clears the draft, so it cannot be posted twice', async () => {
+  let release = () => {}
+  server({ holdPost: new Promise<void>((r) => (release = r)) })
+  const got: { draft: CommentDraft | null } = { draft: null }
+  renderApp(<Shown onDraft={(d) => (got.draft = d)} />)
+  await userEvent.type(await screen.findByRole('textbox', { name: 'Add a comment' }), 'Only once')
+  await userEvent.click(screen.getByRole('button', { name: 'Post' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Toggle panel' }))
+  expect(got.draft!.body).toBe('Only once')
+  await act(async () => release())
+  await waitFor(() => expect(got.draft!.body).toBe(''))
+})
+
+test('what is typed while a post is sending is kept when it lands', async () => {
+  let release = () => {}
+  server({ holdPost: new Promise<void>((r) => (release = r)) })
+  const got: { draft: CommentDraft | null } = { draft: null }
+  renderApp(<Shown onDraft={(d) => (got.draft = d)} />)
+  const box = await screen.findByRole('textbox', { name: 'Add a comment' })
+  await userEvent.type(box, 'First')
+  await userEvent.click(screen.getByRole('button', { name: 'Post' }))
+  await userEvent.type(box, ', and a second thought')
+  await act(async () => release())
+  await screen.findByText('First')
+  expect(got.draft!.body).toBe('First, and a second thought')
+})
+
+test('a reply being typed is kept when the thread is put away without the box being closed', async () => {
+  server()
+  renderApp(<Shown onDraft={() => {}} />)
+  const card = () => screen.findByText('Theirs').then((el) => el.closest('li')!)
+  await userEvent.click(within(await card()).getByRole('button', { name: /^Reply to/ }))
+  await userEvent.type(within(await card()).getByRole('textbox', { name: /^Reply to/ }), 'Half a reply')
+  // As a tab does: the view goes on the press, before the box hears of any focus leaving.
+  fireEvent.click(screen.getByRole('button', { name: 'Toggle panel' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Toggle panel' }))
+  await userEvent.click(within(await card()).getByRole('button', { name: /^Reply to/ }))
+  expect(within(await card()).getByRole('textbox', { name: /^Reply to/ })).toHaveValue('Half a reply')
 })

@@ -18,9 +18,15 @@ const bridge = vi.hoisted(() => ({
   clicked: null as ((id: string) => void) | null,
   navigated: null as (() => void) | null,
   pins: [] as { id: string; resolved: boolean }[][],
+  tracks: [] as (string | null)[],
+  rect: { left: 10, top: 10, width: 26, height: 26 } as { left: number; top: number; width: number; height: number } | null,
 }))
-vi.mock('./usePinBridge', () => {
+vi.mock('./usePinBridge', async () => {
+  const { useCallback, useState } = await import('react')
   const fns = {
+    highlight: () => {},
+    refocus: () => {},
+    onPress: () => {},
     setMode: (on: boolean) => bridge.modes.push(on),
     setPins: (p: { id: string; resolved: boolean }[]) => void bridge.pins.push(p),
     focus: () => {},
@@ -31,8 +37,35 @@ vi.mock('./usePinBridge', () => {
     onFrameLoad: () => {},
   }
   const located = new Map()
-  return { usePinBridge: (_f: unknown, _u: string, enabled: boolean) => ({ ...fns, available: enabled ? bridge.available : false, path: '/', located }) }
+  return {
+    // What is tracked is state, as in the real bridge, so asking for it draws what is placed by it.
+    usePinBridge: (_f: unknown, _u: string, enabled: boolean) => {
+      const [id, setId] = useState<string | null>(null)
+      const track = useCallback((v: string | null) => {
+        bridge.tracks.push(v)
+        setId(v)
+      }, [])
+      return { ...fns, track, tracked: enabled && id ? { id, rect: bridge.rect, inView: true } : null, hovered: null, available: enabled ? bridge.available : false, path: '/', located }
+    },
+  }
 })
+
+/** The viewport's width as the viewer asks for it: at least 760px, or under it. */
+function viewport(wide: boolean) {
+  const heard = new Set<() => void>()
+  const state = { wide }
+  vi.stubGlobal('matchMedia', (q: string) => ({
+    get matches() {
+      return q === '(min-width: 760px)' ? state.wide : false
+    },
+    addEventListener: (_: string, fn: () => void) => heard.add(fn),
+    removeEventListener: (_: string, fn: () => void) => heard.delete(fn),
+  }))
+  return (next: boolean) => {
+    state.wide = next
+    act(() => heard.forEach((fn) => fn()))
+  }
+}
 
 afterEach(() => {
   vi.unstubAllGlobals()
@@ -40,6 +73,7 @@ afterEach(() => {
   bridge.available = true
   bridge.modes = []
   bridge.pins = []
+  bridge.tracks = []
 })
 
 const alice = { id: me.id, email: me.email, name: me.name }
@@ -768,7 +802,8 @@ describe('comment on page', () => {
     return within(d).getByRole('button', { name: 'Pin to page' })
   }
 
-  test('a pick made with Settings open moves the panel to Comments, where the spot waits in the box', async () => {
+  test('under 760px a pick made with Settings open moves the panel to Comments, where the spot waits in the box', async () => {
+    viewport(false)
     server()
     mount()
     const d = await dialog()
@@ -843,7 +878,8 @@ describe('comment on page', () => {
     expect(within(d).queryByText(hint)).not.toBeInTheDocument()
   })
 
-  test('a pick attaches the spot: the panel opens, the box takes the focus and names the spot, and Post sends it', async () => {
+  test('under 760px a pick attaches the spot: the panel opens, the box takes the focus and names the spot, and Post sends it', async () => {
+    viewport(false)
     const calls = server()
     mount()
     const d = await dialog()
@@ -866,6 +902,7 @@ describe('comment on page', () => {
   })
 
   test('a change request with a spot posts both', async () => {
+    viewport(false)
     const calls = server()
     mount()
     const d = await dialog()
@@ -1213,4 +1250,183 @@ test('#delete opens Settings with the delete confirmation asked and its field fo
   const field = await within(d).findByRole('textbox', { name: 'Type lunch to confirm' })
   expect(within(d).getByRole('tab', { name: 'Settings' })).toHaveAttribute('aria-selected', 'true')
   await waitFor(() => expect(field).toHaveFocus())
+})
+
+describe('the box at the spot', () => {
+  const pick = (anchor = march) => act(() => bridge.picked?.({ anchor, at: { left: 10, top: 20 } }))
+  const boxAt = (d: HTMLElement) => within(d).findByRole('dialog', { name: 'Comment on the page' })
+  const noBox = (d: HTMLElement) => waitFor(() => expect(within(d).queryByRole('dialog', { name: 'Comment on the page' })).not.toBeInTheDocument())
+  const closePanel = async (d: HTMLElement) => {
+    await userEvent.keyboard('p')
+    await waitFor(() => expect(within(d).queryByRole('textbox', { name: 'Add a comment' })).not.toBeInTheDocument())
+  }
+  const lastTrack = () => bridge.tracks[bridge.tracks.length - 1]
+
+  test('a pick opens the box at the spot and leaves a closed panel closed', async () => {
+    const calls = server()
+    mount()
+    const d = await dialog()
+    await closePanel(d)
+    await userEvent.keyboard('m')
+    pick()
+    const box = await boxAt(d)
+    const field = within(box).getByRole('textbox', { name: 'Your comment' })
+    await waitFor(() => expect(field).toHaveFocus())
+    expect(within(d).queryByRole('textbox', { name: 'Add a comment' })).not.toBeInTheDocument()
+    // The box is placed by the draft pin, which the frame is asked to report.
+    expect(lastTrack()).toBe('draft')
+    await userEvent.type(field, 'Make March blue')
+    await userEvent.click(within(box).getByRole('button', { name: 'Send' }))
+    await waitFor(() => expect(calls.find((c) => c.method === 'POST' && c.url === '/api/v1/drops/lunch/comments')?.body).toEqual({ body: 'Make March blue', anchor: march }))
+    await noBox(d)
+    expect(lastTrack()).toBeNull()
+    expect(within(d).queryByRole('textbox', { name: 'Add a comment' })).not.toBeInTheDocument()
+  })
+
+  test("with the panel open, both boxes show what is typed in either, and the sidebar's shows the chip", async () => {
+    server()
+    mount()
+    const d = await dialog()
+    const side = await within(d).findByRole('textbox', { name: 'Add a comment' })
+    await userEvent.type(side, 'Written first')
+    act(() => bridge.key?.('m'))
+    pick()
+    const box = await boxAt(d)
+    const field = within(box).getByRole('textbox', { name: 'Your comment' })
+    expect(field).toHaveValue('Written first')
+    expect(within(d).getByRole('button', { name: 'Remove the spot' })).toBeInTheDocument()
+    await userEvent.type(field, ', then at the spot')
+    expect(side).toHaveValue('Written first, then at the spot')
+    await userEvent.type(side, '!')
+    expect(field).toHaveValue('Written first, then at the spot!')
+    // The chip's × drops the spot, and the box with it; the text stays.
+    await userEvent.click(within(d).getByRole('button', { name: 'Remove the spot' }))
+    await noBox(d)
+    expect(side).toHaveValue('Written first, then at the spot!')
+  })
+
+  test('M while a box is open picks again and keeps the text', async () => {
+    server()
+    mount()
+    const d = await dialog()
+    await closePanel(d)
+    await userEvent.keyboard('m')
+    pick()
+    await userEvent.type(within(await boxAt(d)).getByRole('textbox', { name: 'Your comment' }), 'Kept')
+    act(() => bridge.key?.('m'))
+    await noBox(d)
+    expect(lastMode()).toBe(true)
+    expect(within(d).getByText(hint)).toBeInTheDocument()
+    pick({ ...march, selector: '#april', text: 'April' })
+    const again = within(await boxAt(d)).getByRole('textbox', { name: 'Your comment' })
+    expect(again).toHaveValue('Kept')
+    expect(again).toHaveAttribute('placeholder', 'Comment on "April"')
+  })
+
+  test('Esc in the box drops the spot and keeps the viewer open and the text', async () => {
+    server()
+    mount()
+    const d = await dialog()
+    await closePanel(d)
+    await userEvent.keyboard('m')
+    pick()
+    await userEvent.type(within(await boxAt(d)).getByRole('textbox', { name: 'Your comment' }), 'Kept')
+    await userEvent.keyboard('{Escape}')
+    await noBox(d)
+    expect(d).toBeInTheDocument()
+    await userEvent.keyboard('p')
+    expect(await within(d).findByRole('textbox', { name: 'Add a comment' })).toHaveValue('Kept')
+    expect(within(d).queryByRole('button', { name: 'Remove the spot' })).not.toBeInTheDocument()
+  })
+
+  test('a page change with text in the box drops the spot, keeps the text and opens the panel on Comments', async () => {
+    server()
+    mount()
+    const d = await dialog()
+    await closePanel(d)
+    await userEvent.keyboard('m')
+    pick()
+    await userEvent.type(within(await boxAt(d)).getByRole('textbox', { name: 'Your comment' }), 'Do not lose me')
+    act(() => bridge.navigated?.())
+    await noBox(d)
+    expect(await within(d).findByRole('textbox', { name: 'Add a comment' })).toHaveValue('Do not lose me')
+    expect(within(d).queryByRole('button', { name: 'Remove the spot' })).not.toBeInTheDocument()
+  })
+
+  test('a page change with an empty box drops the spot and leaves a closed panel closed', async () => {
+    server()
+    mount()
+    const d = await dialog()
+    await closePanel(d)
+    await userEvent.keyboard('m')
+    pick()
+    await boxAt(d)
+    act(() => bridge.navigated?.())
+    await noBox(d)
+    expect(within(d).queryByRole('textbox', { name: 'Add a comment' })).not.toBeInTheDocument()
+  })
+
+  test("below 760px a pick opens the panel's box and no box at the spot", async () => {
+    viewport(false)
+    server()
+    mount()
+    const d = await dialog()
+    await closePanel(d)
+    await userEvent.keyboard('m')
+    pick()
+    const side = await within(d).findByRole('textbox', { name: 'Add a comment' })
+    await waitFor(() => expect(side).toHaveFocus())
+    expect(within(d).getByText('"March"')).toBeInTheDocument()
+    expect(within(d).queryByRole('dialog', { name: 'Comment on the page' })).not.toBeInTheDocument()
+    expect(bridge.tracks).not.toContain('draft')
+  })
+
+  test('crossing below 760px with a box open closes it and keeps the text and the spot', async () => {
+    const resize = viewport(true)
+    server()
+    mount()
+    const d = await dialog()
+    await userEvent.keyboard('m')
+    pick()
+    await userEvent.type(within(await boxAt(d)).getByRole('textbox', { name: 'Your comment' }), 'Still here')
+    resize(false)
+    await noBox(d)
+    expect(lastTrack()).toBeNull()
+    expect(within(d).getByRole('textbox', { name: 'Add a comment' })).toHaveValue('Still here')
+    expect(within(d).getByRole('button', { name: 'Remove the spot' })).toBeInTheDocument()
+    // Wide again, the box is back at its spot.
+    resize(true)
+    expect(within(await boxAt(d)).getByRole('textbox', { name: 'Your comment' })).toHaveValue('Still here')
+  })
+
+  test('a second pick while a send is pending keeps the new spot when the first post lands', async () => {
+    let land = () => {}
+    server({ holdPost: new Promise<void>((r) => (land = r)) })
+    mount()
+    const d = await dialog()
+    await closePanel(d)
+    await userEvent.keyboard('m')
+    pick()
+    const first = await boxAt(d)
+    await userEvent.type(within(first).getByRole('textbox', { name: 'Your comment' }), 'First')
+    await userEvent.click(within(first).getByRole('button', { name: 'Send' }))
+    act(() => bridge.key?.('m'))
+    pick({ ...march, selector: '#april', text: 'April' })
+    expect(within(await boxAt(d)).getByRole('textbox', { name: 'Your comment' })).toHaveAttribute('placeholder', 'Comment on "April"')
+    await act(async () => land())
+    await waitFor(() => expect(within(d).getByRole('dialog', { name: 'Comment on the page' }).querySelector('textarea')).toHaveValue(''))
+    expect(within(d).getByRole('textbox', { name: 'Your comment' })).toHaveAttribute('placeholder', 'Comment on "April"')
+  })
+
+  test('no box while the frame has not said where the draft pin is', async () => {
+    bridge.rect = null
+    server()
+    mount()
+    const d = await dialog()
+    await userEvent.keyboard('m')
+    pick()
+    expect(await within(d).findByRole('button', { name: 'Remove the spot' })).toBeInTheDocument()
+    expect(within(d).queryByRole('dialog', { name: 'Comment on the page' })).not.toBeInTheDocument()
+    bridge.rect = { left: 10, top: 10, width: 26, height: 26 }
+  })
 })

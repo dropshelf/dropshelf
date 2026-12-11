@@ -48,6 +48,7 @@ function TwoBoxes({ shared }: { shared: boolean }) {
         {first.list}
       </div>
       <textarea aria-label="Second" ref={b} value={text} onChange={(e) => setText(e.target.value)} {...second.textareaProps} onKeyDown={second.onKeyDown} />
+      {second.list}
       <output data-testid="first">{first.ids(text).join(',')}</output>
       <output data-testid="second">{second.ids(text).join(',')}</output>
       <button onClick={first.reset}>Reset</button>
@@ -79,4 +80,15 @@ test('without a store it works as before: each hook knows only its own picks', a
   await userEvent.click(await screen.findByRole('option', { name: /Kari/ }))
   expect(screen.getByTestId('first')).toHaveTextContent('K')
   expect(screen.getByTestId('second')).toHaveTextContent('')
+})
+
+test('with a store, only the box being typed in shows the list', async () => {
+  people()
+  renderApp(<TwoBoxes shared />)
+  await userEvent.type(screen.getByRole('textbox', { name: 'First' }), 'Ask @Ka')
+  await screen.findByRole('option', { name: /Kari/ })
+  await userEvent.type(screen.getByRole('textbox', { name: 'Second' }), 'r')
+  await screen.findByRole('option', { name: /Kari/ })
+  expect(screen.getAllByRole('listbox')).toHaveLength(1)
+  expect(screen.getByRole('textbox', { name: 'Second' })).toHaveAttribute('aria-controls', screen.getByRole('listbox').id)
 })

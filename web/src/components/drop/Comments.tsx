@@ -1,6 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from 'react'
 import { detailOf } from '../../api/client'
-import { useAddComment, useInstance, useMarkNotificationsRead, useUnreadComments } from '../../api/queries'
+import { useAddComment, useMarkNotificationsRead, useUnreadComments } from '../../api/queries'
 import type { Anchor, Comment, Drop, User } from '../../api/types'
 import { byteLength, titleCountName } from '../../lib/format'
 import { ArrowUp, MessageCircle, X } from 'lucide-react'
@@ -14,6 +14,7 @@ import { useMentions } from './useMentions'
 import TitleCount from '../ui/TitleCount'
 import type { Thread, ThreadPins } from './useThread'
 import type { CommentDraft } from './useCommentDraft'
+import { useCommentFields } from './CommentFields'
 
 export type { ThreadPins }
 
@@ -95,7 +96,6 @@ export default function Comments({ drop, me, thread, draft, focusBox = false, hi
   const { items, pinOf, setOpen: openChanged, clearOpen } = thread
   // Resolved comments are open only here: when the thread is no longer listed, none is.
   useEffect(() => clearOpen, [clearOpen])
-  const instance = useInstance()
   // Showing the thread reads it: the reader's unread comment lines on this drop are marked read, which
   // takes the purple dot off its comment count and the lines off the bell's unread number. Each id is
   // sent once, however often the list refreshes.
@@ -112,9 +112,8 @@ export default function Comments({ drop, me, thread, draft, focusBox = false, hi
     // markRead is a new object each render; the ids are what change.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [markKey])
-  const add = useAddComment(drop.slug)
   const { body, setBody, changeRequest, setChangeRequest } = draft
-  const mentions = useMentions(drop.slug, box, body, setBody, [], draft)
+  const { add, mentions, max, tooLong, canSend, send } = useCommentFields(drop.slug, draft, box)
   const [focused, setFocused] = useState(false)
   // The one open reply box, by the comment it answers.
   const [replyTo, setReplyTo] = useState<string | null>(null)
@@ -127,9 +126,6 @@ export default function Comments({ drop, me, thread, draft, focusBox = false, hi
   }, [found, isSuccess, hasNextPage, isFetchingNextPage, fetchNextPage])
   const gone = !found && isSuccess && !hasNextPage
 
-  const max = instance.data?.social.maxCommentBytes
-  // Trimmed before it is counted, because the server trims before it counts.
-  const text = body.trim()
   // Open while it has focus or holds anything to post: words, a change request, a spot or a pick under way.
   const expanded = focused || body !== '' || changeRequest || !!boxPin?.attachment || boxPin?.state === 'picking'
   // Opening on focus grows the box downwards, which can push its tools out of the panel's view; once it
@@ -143,22 +139,11 @@ export default function Comments({ drop, me, thread, draft, focusBox = false, hi
     const t = setTimeout(() => frame.current?.scrollIntoView?.({ block: 'nearest', behavior: reducedMotion() ? 'auto' : 'smooth' }), 210)
     return () => clearTimeout(t)
   }, [expanded, focused])
-  const tooLong = max !== undefined && byteLength(text) > max
 
   function submit(e: FormEvent) {
     e.preventDefault()
-    if (text === '' || tooLong) return
-    const anchor = boxPin?.attachment?.anchor
-    add.mutate(
-      { body: text, changeRequest, anchor, mentions: mentions.ids(text) },
-      {
-        onSuccess: () => {
-          draft.clear()
-          mentions.reset()
-          if (anchor) boxPin?.onPosted(anchor)
-        },
-      },
-    )
+    const onPosted = boxPin?.onPosted
+    send(boxPin?.attachment?.anchor, (anchor) => anchor && onPosted?.(anchor))
   }
 
   return (
@@ -257,7 +242,7 @@ export default function Comments({ drop, me, thread, draft, focusBox = false, hi
             )}
             {/* Post is the one element in both states, so it keeps the focus as the box opens. */}
             <Tooltip label="Post">
-              <Button type="submit" size="icon-sm" aria-label="Post" disabled={add.isPending || text === '' || tooLong} className="rounded-full shadow-none [&_svg]:size-[15px]">
+              <Button type="submit" size="icon-sm" aria-label="Post" disabled={!canSend} className="rounded-full shadow-none [&_svg]:size-[15px]">
                 <ArrowUp aria-hidden="true" />
               </Button>
             </Tooltip>
@@ -300,6 +285,7 @@ export default function Comments({ drop, me, thread, draft, focusBox = false, hi
                   who={c.author.name || c.author.email}
                   max={max}
                   draft={draft.replies[c.id] ?? ''}
+                  onChange={(typed) => draft.setReply(c.id, typed)}
                   onClose={(left) => {
                     draft.setReply(c.id, left)
                     setReplyTo(null)
@@ -325,13 +311,21 @@ export default function Comments({ drop, me, thread, draft, focusBox = false, hi
  * it away, keeping what was typed, which comes back when Reply is pressed again. After a post or Esc
  * the focus goes back to the Reply button that opened it. autoFocus false leaves the focus where it
  * is when the box appears, for a box that is shown without being asked for.
+ *
+ * onChange hears every change, so whoever keeps reply drafts has the text even when the box goes
+ * without being closed: the panel shows another tab, or what held the box is taken away. A post that
+ * lands after that still empties the draft.
  */
-export function ReplyBox({ slug, parent, who, max, draft, onClose, autoFocus = true }: { slug: string; parent: Comment; who: string; max: number | undefined; draft: string; onClose: (draft: string) => void; autoFocus?: boolean }) {
+export function ReplyBox({ slug, parent, who, max, draft, onClose, onChange, autoFocus = true }: { slug: string; parent: Comment; who: string; max: number | undefined; draft: string; onClose: (draft: string) => void; onChange?: (text: string) => void; autoFocus?: boolean }) {
   const id = useId()
   const box = useRef<HTMLTextAreaElement>(null)
   const add = useAddComment(slug)
   // A reply left by clicking away comes back when Reply is pressed again.
-  const [body, setBody] = useState(draft)
+  const [body, setBodyState] = useState(draft)
+  const setBody = (v: string) => {
+    setBodyState(v)
+    onChange?.(v)
+  }
   const mentions = useMentions(slug, box, body, setBody)
   const frame = useRef<HTMLDivElement>(null)
   // The box grows with its text, a picked mention included, from one line up to eight.
@@ -385,7 +379,11 @@ export function ReplyBox({ slug, parent, who, max, draft, onClose, autoFocus = t
   function submit(e: FormEvent) {
     e.preventDefault()
     if (text === '' || tooLong) return
-    add.mutate({ body: text, parentId: parent.id, mentions: mentions.ids(text) }, { onSuccess: () => close('') })
+    // The promise is heard whether or not the box is still here, unlike a callback given to mutate.
+    add.mutateAsync({ body: text, parentId: parent.id, mentions: mentions.ids(text) }).then(
+      () => close(''),
+      () => {},
+    )
   }
   function onKey(e: KeyboardEvent<HTMLTextAreaElement>) {
     // The @ list takes its keys first, Esc included: it closes the list and not the reply box.

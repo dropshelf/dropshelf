@@ -42,3 +42,15 @@ test('another drop starts empty', () => {
   expect(d.picked).toEqual([])
   expect(d.replies).toEqual({})
 })
+
+test('clear after a post leaves a draft that has changed since it was sent', () => {
+  const r = filled()
+  act(() => r.result.current.clear('Something else'))
+  expect(r.result.current.body).toBe('Make March blue @Kari')
+  expect(r.result.current.picked).toEqual([kari])
+  // The sent text is the trimmed one.
+  act(() => r.result.current.setBody('  Make March blue @Kari '))
+  act(() => r.result.current.clear('Make March blue @Kari'))
+  expect(r.result.current.body).toBe('')
+  expect(r.result.current.changeRequest).toBe(false)
+})

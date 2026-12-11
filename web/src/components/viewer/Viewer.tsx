@@ -23,6 +23,8 @@ import { framable, stageUrl } from './stageAddress'
 import { useCommentMode } from './useCommentMode'
 import { useThread } from '../drop/useThread'
 import { useCommentDraft } from '../drop/useCommentDraft'
+import PinBox from './PinBox'
+import PinLayer from './PinLayer'
 import ViewerHeader from './ViewerHeader'
 import type { OpenWhere } from '../drops/state'
 
@@ -138,11 +140,17 @@ export default function Viewer({ slug, order, page, me, instance }: { slug: stri
     setPanel(true)
     setTab('comments')
   }, [setPanel, setTab])
-  const comments = useCommentMode({ frame, drop: drop.data, slug, preview, onClose: close, onPinClicked: openComment, onAttach: openPanel })
+  // The comment being written is held here: the panel's box and the box at a spot are one draft.
+  const draft = useCommentDraft(slug)
+  // Wide, a pick opens a box beside the spot and leaves the panel as it is; under 760px the panel is
+  // a sheet and its box is the one to write in.
+  const onAttach = useCallback((wide: boolean) => void (wide || openPanel()), [openPanel])
+  // A spot that went with its page leaves its text in the draft; the panel opens so it is seen kept.
+  const hasText = draft.body.trim() !== ''
+  const onSpotLost = useCallback(() => void (hasText && openPanel()), [hasText, openPanel])
+  const comments = useCommentMode({ frame, drop: drop.data, slug, preview, onClose: close, onPinClicked: openComment, onAttach, onSpotLost })
   // The thread and its pins are held here, above the panel, so pins stay on the page while it is closed.
   const thread = useThread(slug, comments.pins)
-  // So is the comment being written: the panel's box and the box at a spot are one draft.
-  const draft = useCommentDraft(slug)
 
 
   const opts = { within: content }
@@ -327,6 +335,14 @@ export default function Viewer({ slug, order, page, me, instance }: { slug: stri
                   onBackToLive={() => setPreview(null)}
                   reload={reload}
                   frameRef={frame}
+                  layer={
+                    comments.spot && comments.wide ? (
+                      // The box stays with text in it when its spot scrolls out of view, held at the frame's edge.
+                      <PinLayer frame={frame} tracked={comments.tracked?.id === 'draft' ? comments.tracked : null} holdOutOfView>
+                        {({ settling }) => <PinBox slug={slug} draft={draft} spot={comments.spot!} settling={settling} onCancel={comments.clearSpot} onPosted={comments.posted} />}
+                      </PinLayer>
+                    ) : undefined
+                  }
                   onFrameLoad={comments.onFrameLoad}
                   pin={{ picking: comments.picking, canPin: comments.canPin, why: comments.why, onToggle: comments.toggle }}
                   at={comments.frameAt}
