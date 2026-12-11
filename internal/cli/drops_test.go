@@ -140,6 +140,17 @@ func TestGuidePlatform(t *testing.T) {
 	require.NoError(t, json.Unmarshal(e.out.Bytes(), &out))
 	require.Equal(t, "platform", out.Type)
 	require.Contains(t, out.Guide, "# Building on the dropshelf platform")
+
+	// A word of a heading prints that section alone; no section is the whole guide, as before.
+	require.Equal(t, ExitOK, e.run("guide", "platform", "company"), e.err.String())
+	require.True(t, strings.HasPrefix(e.out.String(), "## Read company data"), e.out.String()[:80])
+	require.NotContains(t, e.out.String(), "# Building on the dropshelf platform")
+	require.Equal(t, ExitOK, e.run("guide", "platform", "company", "--json"), e.err.String())
+	var sec struct{ Type, Section, Guide string }
+	require.NoError(t, json.Unmarshal(e.out.Bytes(), &sec))
+	require.Equal(t, "Read company data", sec.Section)
+	require.Equal(t, ExitUsage, e.run("guide", "platform", "no-such-thing"))
+	require.Contains(t, e.err.String(), "The sections are: ")
 	require.Equal(t, ExitOK, e.run("guide", "site"), e.err.String())
 	require.Contains(t, e.out.String(), "# Sites")
 }

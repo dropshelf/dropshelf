@@ -201,17 +201,17 @@ func TestShareCollectionSetsWhoMayChangeIt(t *testing.T) {
 	require.True(t, res.IsError)
 	// A drop that is not made yet is the usual reason, and the answer gives the order that works
 	// (MCP loop run two: a builder shared first, as the description said, and got this twice).
-	require.Equal(t, "no such drop: nope. A new drop has to exist before a collection of it is shared: make it as a draft (create_upload, or write_drop_files with publish false), call share_collection, then publish_version", text(res))
+	require.Equal(t, "no such drop: nope. A new drop has to exist before a collection of it is shared: make it, which is a draft (create_upload or write_drop_files), call share_collection, then publish_version", text(res))
 	require.Equal(t, "no such drop", res.StructuredContent.(map[string]any)["title"])
 }
 
-// TestANewDropCanStartAsADraft: write_drop_files with publish false makes a new drop whose first
-// version is a draft, so a collection can be shared before any visitor opens the page, without a
+// TestANewDropCanStartAsADraft: write_drop_files makes a new drop whose first version is a draft
+// unless publish is true, so a collection can be shared before any visitor opens the page, without a
 // shell (MCP loop run two).
 func TestANewDropCanStartAsADraft(t *testing.T) {
 	h := newHarnessDB(t)
 	alice := h.session(t, "alice")
-	res := call(t, alice, "write_drop_files", map[string]any{"slug": "list", "type": "site", "note": "First version", "publish": false,
+	res := call(t, alice, "write_drop_files", map[string]any{"slug": "list", "type": "site", "note": "First version",
 		"files": []map[string]any{{"path": "index.html", "content": "<h1>list</h1>"}}})
 	require.False(t, res.IsError, text(res))
 	res = call(t, alice, "get_drop", map[string]any{"slug": "list"})

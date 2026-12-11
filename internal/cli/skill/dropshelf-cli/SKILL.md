@@ -21,9 +21,10 @@ a draft until it is published.
 - To build a site that knows who its visitor is, stores and syncs data, takes uploads or shows
   company data, first read `references/platform-patterns.md` beside this file
   (`dropshelf skills show platform-patterns` prints it): five patterns and the rules that bite.
-  `dropshelf guide platform` is the full reference; run it for this instance's limits and for what
-  the patterns leave out, such as paging, a query's parameter types and changing the shape of stored
-  documents. For company data, also see "Company data" below.
+  `dropshelf guide platform` is the full reference, and `dropshelf guide platform <section>` prints
+  one section of it by a word of its heading, such as `store` or `company`. Run it for this
+  instance's limits and for what the patterns leave out, such as paging, a query's parameter types
+  and changing the shape of stored documents. For company data, also see "Company data" below.
 
 ## Publish a folder
 

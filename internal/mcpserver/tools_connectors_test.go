@@ -86,7 +86,7 @@ const queriesYAML = "queries:\n  signups:\n    source: sales\n    sql: SELECT da
 func TestDeployAndGetDropListTheQueries(t *testing.T) {
 	h := newHarnessConnectors(t)
 	s := h.session(t, "alice")
-	res := call(t, s, "write_drop_files", map[string]any{"slug": "board", "type": "site", "note": "First", "files": []map[string]any{
+	res := call(t, s, "write_drop_files", map[string]any{"slug": "board", "type": "site", "note": "First", "publish": true, "files": []map[string]any{
 		{"path": "index.html", "content": "<p>hi</p>"}, {"path": "_dropshelf/queries.yaml", "content": queriesYAML}}})
 	require.False(t, res.IsError, text(res))
 	require.Contains(t, text(res), "1 query approved")

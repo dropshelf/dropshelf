@@ -86,7 +86,7 @@ await votes.delete(id);
   `share_collection` tool, or `PUT $DROPSHELF_URL/api/v1/drops/<slug>/db/<collection>/shared`.
   - A page cannot share a collection and cannot ask whether one is shared. Share it before the page
     needs it, and show the edit controls to every visitor.
-  - A new drop goes live at once, so start it as a draft, share, then publish. The type guide's
+  - A new drop's first version can go live at once, so start it as a draft, share, then publish. The type guide's
     "Make a version" has the steps.
   - A document under a member's own id stays that member's. A collection of per-member documents
     needs no sharing.

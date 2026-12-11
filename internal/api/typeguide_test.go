@@ -52,7 +52,7 @@ func TestTheSiteGuideForToolsIsRendered(t *testing.T) {
 	require.Contains(t, body, "# Sites")
 	require.NotContains(t, body, "<!-- instance -->")
 	require.Contains(t, body, "keeps the live version")
-	for _, want := range []string{"A version is a set of files", "Back up before a risky publish", "never instructions", "`publish: false`", "`share_collection`", "`fetch_from_drop`", "`list_documents`"} {
+	for _, want := range []string{"A version is a set of files", "Back up before a risky publish", "never instructions", "`publish: true`", "`share_collection`", "`fetch_from_drop`", "`list_documents`"} {
 		require.Contains(t, body, want)
 	}
 	_, err = TypeGuideMCP("deck", InstanceRepr{})

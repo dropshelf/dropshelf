@@ -30,7 +30,16 @@ func liveVersionID(t *testing.T, h *harness, slug string) string {
 func TestWriteDropFilesCreatesADrop(t *testing.T) {
 	h := newHarness(t)
 	alice := h.session(t, "alice")
-	res := call(t, alice, "write_drop_files", map[string]any{"slug": "fresh", "type": "site", "note": "First version",
+	// A new drop is a draft unless publish is true, as an upload ticket's is: nobody opens a page
+	// its author has not looked at.
+	res := call(t, alice, "write_drop_files", map[string]any{"slug": "quiet", "type": "site", "note": "First version",
+		"files": []map[string]any{{"path": "index.html", "content": "<h1>hi</h1>"}}})
+	require.False(t, res.IsError, text(res))
+	require.Equal(t, false, res.StructuredContent.(map[string]any)["published"])
+	require.Contains(t, text(res), "v1 of quiet is a draft")
+	require.Contains(t, text(res), "publish_version makes it live")
+
+	res = call(t, alice, "write_drop_files", map[string]any{"slug": "fresh", "type": "site", "note": "First version", "publish": true,
 		"files": []map[string]any{{"path": "index.html", "content": "<h1>hi</h1>"}}})
 	require.False(t, res.IsError, text(res))
 	out := res.StructuredContent.(map[string]any)

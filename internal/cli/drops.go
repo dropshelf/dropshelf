@@ -28,7 +28,7 @@ func init() {
 	commands["ls"] = command{(*app).ls, "a version's files: ls [--version N]"}
 	commands["cat"] = command{(*app).cat, "a file of a version: cat <path> [--version N]"}
 	commands["types"] = command{(*app).types, "the instance's drop types"}
-	commands["guide"] = command{(*app).guide, "a type's guide, or the platform guide for pages that use identity, data or uploads: guide [type | platform]"}
+	commands["guide"] = command{(*app).guide, "a type's guide, or the platform guide for pages that use identity, data or uploads: guide [type | platform [section]]"}
 }
 
 // table writes rows as aligned columns.
@@ -499,6 +499,36 @@ func (a *app) types(args []string) error {
 // platformGuide is the word guide takes for the platform guide in place of a type.
 const platformGuide = "platform"
 
+// guideSection finds one "## " section of the platform guide: the one whose heading is want, or the
+// only one whose heading contains it, whatever the case. It answers the heading and the section's
+// text, heading included. No match, or more than one, is a usage error that lists the headings.
+func guideSection(guide, want string) (string, string, error) {
+	want = strings.ToLower(strings.TrimSpace(want))
+	parts := strings.Split("\n"+guide, "\n## ")[1:]
+	var headings, found []string
+	texts := map[string]string{}
+	for _, p := range parts {
+		heading, _, _ := strings.Cut(p, "\n")
+		heading = strings.TrimSpace(heading)
+		headings = append(headings, heading)
+		texts[heading] = "## " + strings.TrimRight(p, "\n") + "\n"
+		if strings.ToLower(heading) == want {
+			return heading, texts[heading], nil
+		}
+		if strings.Contains(strings.ToLower(heading), want) {
+			found = append(found, heading)
+		}
+	}
+	if len(found) == 1 {
+		return found[0], texts[found[0]], nil
+	}
+	problem := "no section of the platform guide matches %q"
+	if len(found) > 1 {
+		problem = "%q matches more than one section of the platform guide"
+	}
+	return "", "", usage(problem+". The sections are: %s. Give one, or none for the whole guide.", want, strings.Join(headings, "; "))
+}
+
 func (a *app) guide(args []string) error {
 	fs := a.flags("guide")
 	pos, err := parse(fs, args)
@@ -515,7 +545,16 @@ func (a *app) guide(args []string) error {
 		if err != nil {
 			return err
 		}
-		return a.out(map[string]any{"type": platformGuide, "guide": g}, g)
+		if len(pos) == 1 {
+			return a.out(map[string]any{"type": platformGuide, "guide": g}, g)
+		}
+		// One section of it, by its heading or a word of it, for a reader who knows what they are
+		// after: the whole guide is some 27,000 characters.
+		heading, text, err := guideSection(g, strings.Join(pos[1:], " "))
+		if err != nil {
+			return err
+		}
+		return a.out(map[string]any{"type": platformGuide, "section": heading, "guide": text}, text)
 	}
 	if len(pos) > 0 {
 		typ = pos[0]

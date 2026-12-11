@@ -48,7 +48,7 @@ func TestWriteDropFilesAnswersTheWrittenDropAfterARename(t *testing.T) {
 		})
 	})
 	alice := h.session(t, "alice")
-	res := call(t, alice, "write_drop_files", map[string]any{"slug": "before", "type": "site", "note": "First",
+	res := call(t, alice, "write_drop_files", map[string]any{"slug": "before", "type": "site", "note": "First", "publish": true,
 		"files": []map[string]any{{"path": "index.html", "content": "alice"}}})
 	require.False(t, res.IsError, text(res))
 	drop := res.StructuredContent.(map[string]any)["drop"].(map[string]any)
@@ -81,7 +81,7 @@ func TestWriteDropFilesWaitsOutABusyCommit(t *testing.T) {
 		})
 	})
 	alice := h.session(t, "alice")
-	res := call(t, alice, "write_drop_files", map[string]any{"slug": "busy", "type": "site", "note": "First",
+	res := call(t, alice, "write_drop_files", map[string]any{"slug": "busy", "type": "site", "note": "First", "publish": true,
 		"files": []map[string]any{{"path": "index.html", "content": "b"}}})
 	require.False(t, res.IsError, text(res))
 	require.Contains(t, text(res), "v1 of busy is live")

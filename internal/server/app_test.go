@@ -870,7 +870,7 @@ func TestMCPThroughTheMountedHandler(t *testing.T) {
 	require.Len(t, tools.Tools, 18)
 
 	res, err := s.CallTool(context.Background(), &mcp.CallToolParams{Name: "write_drop_files", Arguments: map[string]any{
-		"slug": "agent-demo", "type": "site", "note": "First", "files": []map[string]any{{"path": "index.html", "content": "<h1>from mcp</h1>"}}}})
+		"slug": "agent-demo", "type": "site", "note": "First", "publish": true, "files": []map[string]any{{"path": "index.html", "content": "<h1>from mcp</h1>"}}}})
 	require.NoError(t, err)
 	require.False(t, res.IsError, "%+v", res.Content)
 	// fetch_from_drop reaches the drop hosts' handler in process, at the drop's own address.

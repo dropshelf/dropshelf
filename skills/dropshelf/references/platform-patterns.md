@@ -52,9 +52,9 @@ A stored document is your fields beside the ones the server sets:
 
 A checklist, a board: any visitor changes any document. By default only a document's creator and the
 drop's owner, editors and admins may change it, so share the collection before anyone opens the
-page. A page cannot share it. A new drop would go live at once, so it starts as a draft:
+page. A page cannot share it. A new drop starts as a draft, which is when to share:
 
-1. `write_drop_files` with `publish: false` makes the drop and a draft.
+1. `write_drop_files` makes the drop and a draft.
 2. `share_collection` with the collection's name shares it.
 3. `fetch_from_drop` with `version` reads the draft's preview, to check it.
 4. `publish_version` puts the draft live.
