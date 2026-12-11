@@ -229,7 +229,7 @@ func noVersion(slugName string, version int) *mcp.CallToolResult {
 }
 
 func (s *server) publishVersionTool(srv *mcp.Server) {
-	t := &mcp.Tool{Name: "publish_version", Description: "Make a kept version the live one, older or newer than the current, such as the draft an upload ticket made. The drop's address serves it at once. A version still being uploaded is waited for first. The owner, an editor or an admin may do this. " +
+	t := &mcp.Tool{Name: "publish_version", Description: "Make a kept version the live one, older or newer than the current, such as the draft an upload ticket made. The drop's address serves it at once, and the drop's retention counts again from now, so expiresAt moves. A version still being uploaded is waited for first. The owner, an editor or an admin may do this. " +
 		"A draft goes live only if nothing was published after the version it was built on; otherwise the refusal says who published, when, and which files changed: read those files with read_drop_files as the live version has them, adapt your change, and write again with base set to the live version. After two refusals, tell the person.",
 		Annotations: write, OutputSchema: s.drop}
 	mcp.AddTool(srv, t, func(ctx context.Context, req *mcp.CallToolRequest, in publishIn) (*mcp.CallToolResult, any, error) {

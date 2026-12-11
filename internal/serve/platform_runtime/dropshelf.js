@@ -1,6 +1,5 @@
 // dropshelf.js: the client module every drop host serves at /_dropshelf/dropshelf.js. Plain ES module,
 // no dependencies, no build step. Every call is same-origin fetch with the drop's own cookie.
-// subscribe and sync (realtime) are added below by the realtime task.
 
 export class DropshelfError extends Error {
   constructor(problem, status) {

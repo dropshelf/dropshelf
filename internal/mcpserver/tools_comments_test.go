@@ -149,6 +149,21 @@ func TestAddCommentWritesAChangeRequest(t *testing.T) {
 	require.True(t, res.IsError, "the API's refusal of an empty body is the tool error")
 }
 
+// TestAReplysAnswerHasNoNumber: only a top-level comment is numbered, so a reply's answer leaves the
+// field out, where a null read as something missing.
+func TestAReplysAnswerHasNoNumber(t *testing.T) {
+	h := newHarness(t)
+	h.seed(t, "alice", "board", map[string]string{"index.html": "a"})
+	h.apiCall(t, "bob", "POST", "/api/v1/drops/board/comments", strings.NewReader(`{"body":"make March blue","changeRequest":true}`), "application/json", 201)
+	alice := h.session(t, "alice")
+
+	res := call(t, alice, "reply_to_comment", map[string]any{"slug": "board", "comment_id": "1", "body": "On it."})
+	require.False(t, res.IsError, text(res))
+	out := res.StructuredContent.(map[string]any)
+	require.Equal(t, "On it.", out["body"])
+	require.NotContains(t, out, "number")
+}
+
 // TestReplyCanResolveInTheSameCall: the fix's answer and the resolve are one call, as publish
 // --resolve N=TEXT is in the CLI.
 func TestReplyCanResolveInTheSameCall(t *testing.T) {

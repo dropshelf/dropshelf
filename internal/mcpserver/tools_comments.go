@@ -153,6 +153,10 @@ func (s *server) replyToCommentTool(srv *mcp.Server) {
 			if err := decode(res, &out); err != nil {
 				return nil, nil, err
 			}
+			// A reply has no number of its own: only a top-level comment is numbered.
+			if out["number"] == nil {
+				delete(out, "number")
+			}
 			if !in.Resolve && !in.Reopen {
 				return ok(fmt.Sprintf("replied on %s", in.Slug), out), out, nil
 			}

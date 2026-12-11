@@ -1,6 +1,6 @@
 # Sites
 
-A site is a static website: an `index.html` at the top of a folder and the files it uses, served at the drop's own address. Only signed-in members of the organisation can open it. A Public drop is open to every member, never to the internet. A site's page can know its visitor, store documents, take uploads and read company data: `dropshelf guide platform`, or `/docs/platform.md` on the instance, says how.
+A site is a static website: an `index.html` at the top of a folder and the files it uses, served at the drop's own address. Only signed-in members of the organisation can open it. A Public drop is open to every member, never to the internet. A Restricted drop is open to its owner, the people it is shared with and admins, and a Private one to its owner and admins. A site's page can know its visitor, store documents, take uploads and read company data: `dropshelf guide platform`, or `/docs/platform.md` on the instance, says how.
 
 This guide is for work with the `dropshelf` command or the HTTP API.
 
