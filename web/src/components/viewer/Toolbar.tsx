@@ -1,6 +1,7 @@
 import { Check, Monitor, Smartphone, Tablet, Undo2, X } from 'lucide-react'
 import { useLayoutEffect, useRef, type ReactNode } from 'react'
 import PinGlyph from '../drop/PinGlyph'
+import MissingSpotNotice, { type MissingSpot } from '../drop/MissingSpotNotice'
 import Button from '../ui/Button'
 import { cn } from '../ui/cn'
 import Tooltip from '../ui/Tooltip'
@@ -8,6 +9,7 @@ import type { Width } from './Stage'
 import { MAX_SPOTS } from './pinSpots'
 
 export type GroupTools = {
+  missing?: MissingSpot
   count: number
   canUndo: boolean
   undo: () => void
@@ -23,6 +25,7 @@ export type ToolbarPin = {
   /** Why not, when that is known: shown as the button's tooltip. */
   why: string | null
   onToggle: () => void
+  groups?: boolean
   group?: GroupTools
 }
 
@@ -73,7 +76,7 @@ export default function Toolbar({ width, onWidth, pin, data }: { width: Width; o
           <p role="status" className="pr-3 pl-1.5 text-label font-medium whitespace-nowrap">
             Click the part you mean · <kbd className="mx-0.5 inline-grid h-5 min-w-5 place-items-center rounded-sm bg-sunken px-[5px] font-mono text-micro font-medium text-text-muted shadow-[inset_0_0_0_1px_var(--line)]">Esc</kbd> to stop
           </p>
-          <span className="hidden border-l border-line-strong px-3 text-label text-text-muted pointer-fine:@min-[440px]:inline">Shift-click to group</span>
+          {pin.groups && <span className="hidden border-l border-line-strong px-3 text-label text-text-muted pointer-fine:@min-[440px]:inline">Shift-click to group</span>}
         </>
       ) : (
         <div className="hidden items-center gap-0.5 lg:flex">
@@ -93,13 +96,18 @@ export default function Toolbar({ width, onWidth, pin, data }: { width: Width; o
   )
 }
 
-function GroupToolbar({ count, canUndo, undo, cancel, done }: GroupTools) {
+function GroupToolbar({ count, canUndo, undo, cancel, done, missing }: GroupTools) {
   const bar = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
     bar.current?.focus({ preventScroll: true })
   }, [])
   return (
     <div ref={bar} tabIndex={-1} role="toolbar" aria-label="Drop tools" className="pointer-events-auto flex h-11 max-w-full items-center gap-0.5 rounded-full bg-raised pr-1.5 pl-3.5 text-label whitespace-nowrap text-text shadow-e3 focus:outline-none">
+      {missing && (
+        <div className="absolute bottom-full left-1/2 mb-2 w-80 max-w-full -translate-x-1/2 rounded-md bg-raised shadow-e3">
+          <MissingSpotNotice spot={missing} />
+        </div>
+      )}
       <p role="status" className="flex items-center gap-1.5 font-medium">
         <PinGlyph filled className="size-4 text-accent-text" />
         <span className="text-accent-text tabular-nums">{count} {count === 1 ? 'spot' : 'spots'}</span>

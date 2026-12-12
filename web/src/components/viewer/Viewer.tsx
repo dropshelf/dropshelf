@@ -409,7 +409,7 @@ export default function Viewer({ slug, order, page, me, instance }: { slug: stri
                     comments.spot && comments.wide ? (
                       // The box stays with text in it when its spot scrolls out of view, held at the frame's edge.
                       <PinLayer frame={frame} tracked={comments.tracked?.id === 'draft' ? comments.tracked : null} holdOutOfView>
-                        {({ settling }) => <PinBox slug={slug} draft={draft} spot={comments.spot!} settling={settling} onCancel={comments.clearSpot} onPosted={comments.posted} onEditSpots={comments.editSpots} />}
+                        {({ settling }) => <PinBox slug={slug} draft={draft} spot={comments.spot!} missing={comments.missing} settling={settling} onCancel={comments.clearSpot} onPosted={comments.posted} onEditSpots={comments.editSpots} />}
                       </PinLayer>
                     ) : cardComment ? (
                       <PinLayer frame={frame} tracked={cardTracked} holdOutOfView={cardText} reach={card.cardProps}>
@@ -434,7 +434,7 @@ export default function Viewer({ slug, order, page, me, instance }: { slug: stri
                     ) : undefined
                   }
                   onFrameLoad={comments.onFrameLoad}
-                  pin={{ picking: comments.picking, canPin: comments.canPin, why: comments.why, onToggle: comments.toggle, group: comments.group }}
+                  pin={{ picking: comments.picking, canPin: comments.canPin, why: comments.why, onToggle: comments.toggle, groups: !!comments.editSpots, group: comments.group }}
                   at={comments.frameAt}
                   dataOn={instance.platform?.connectors?.enabled === true && !preview}
                   onDataChanged={() => setReload((n) => n + 1)}
@@ -449,7 +449,7 @@ export default function Viewer({ slug, order, page, me, instance }: { slug: stri
                     }}
                     className={cn(
                       'flex shrink-0 overflow-hidden transition-[width] duration-[320ms] ease-[cubic-bezier(.2,.8,.2,1)] motion-reduce:transition-none',
-                      comments.group ? 'max-[759px]:hidden' : 'max-[759px]:contents',
+                      comments.boxPin?.grouping ? 'max-[759px]:hidden' : 'max-[759px]:contents',
                       panelOpen ? 'min-[760px]:w-[320px] min-[900px]:w-[380px]' : 'min-[760px]:w-0',
                     )}
                   >

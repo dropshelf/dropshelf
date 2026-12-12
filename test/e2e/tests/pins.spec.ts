@@ -143,7 +143,7 @@ for (const input of ['mouse', 'touch']) {
     try {
       // The account menu login waits for is hidden on narrow screens.
       await login(p, 'user@example.com')
-      if (touch) await p.setViewportSize({ width: 390, height: 844 })
+      if (touch) await p.setViewportSize({ width: 390, height: 740 })
       const created = await write(p.request, 'POST', `/api/v1/drops?type=site&slug=${name}`, zipDir(fixtureDir, { 'index.html': grouped }), 'application/zip')
       expect(created.status()).toBe(202)
       await expect.poll(async () => (await liveVersion(p.request, name))?.status, { timeout: 60_000 }).toBe('live')
@@ -156,6 +156,14 @@ for (const input of ['mouse', 'touch']) {
       await press(tools.getByRole('button', { name: 'Pin a comment' }))
       await pickInFrame(p, '#march', name, touch)
       await box.fill('Match the labels')
+      const figure = p.frameLocator(`iframe[title="${name} website"]`).locator('#march')
+      if (!touch) {
+        // Refreshing the chip in the open panel must not take focus from the floating box.
+        await figure.evaluate((el) => { el.textContent = 'March revised' })
+        await expect(viewer.getByText('"March revised"')).toBeVisible()
+        await expect(box).toBeFocused()
+        await figure.evaluate((el) => { el.textContent = 'March' })
+      }
       await press(change)
       const add = composer.getByRole('button', { name: 'Add another spot' })
       await expect(add).toBeVisible()
@@ -169,6 +177,17 @@ for (const input of ['mouse', 'touch']) {
       await expect(tools.getByText('2 spots')).toBeVisible()
       await press(tools.getByRole('button', { name: 'Done selecting' }))
       await expect(box).toHaveValue('Match the labels')
+      if (touch) {
+        // With the composer at the bottom of the sheet, new controls must come into view.
+        await expect(box).toBeFocused()
+        await box.evaluate((el) => el.closest('form')!.scrollIntoView({ block: 'end', behavior: 'instant' }))
+        await figure.evaluate((el) => { el.style.visibility = 'hidden' })
+        const warning = composer.getByRole('status').filter({ hasText: 'no longer on the page' })
+        await expect(warning).toBeInViewport({ ratio: 1 })
+        await expect(composer.getByRole('button', { name: 'Post' })).toBeDisabled()
+        await figure.evaluate((el) => { el.style.visibility = '' })
+        await expect(warning).toHaveCount(0)
+      }
 
       // Remove March through its × outside the element. Only Churn should remain, so
       // pressing the Churn element away from its pin empties the selection.
@@ -223,6 +242,117 @@ for (const input of ['mouse', 'touch']) {
     }
   })
 }
+
+test('two grouped comments keep their own spots as live figures change or disappear', async ({ browser }) => {
+  test.setTimeout(180_000)
+  const name = `e2e-${runId}-pins-live`
+  // The centre of a pin is below its line, so only the red × can remove the spot there.
+  const figures = page(`
+    <style>p { line-height: 16px; margin: 0 0 32px }</style>
+    <p id="total">Total 12,650</p><p id="goal">Goal</p>
+    <p id="estimate">Estimate</p><p id="cost">Cost</p>
+    <p id="margin">Margin</p><p id="profit">Profit</p>
+  `)
+  const context = await browser.newContext({ viewport: { width: 1280, height: 800 } })
+  const p = await context.newPage()
+  const frame = p.frameLocator(`iframe[title="${name} website"]`)
+  const viewer = p.getByRole('dialog', { name: new RegExp(name) })
+  const tools = viewer.getByRole('toolbar', { name: 'Drop tools' })
+  const composer = viewer.getByRole('dialog', { name: 'Comment on the page' })
+  const box = composer.getByRole('textbox', { name: 'Your comment' })
+  const press = (selector: string, offset = 0) => pressInFrame(p, selector, name, false, offset)
+  const total = (value: string) => frame.locator('#total').evaluate((el, text) => { el.textContent = text }, value)
+  const pick = async (selector: string) => {
+    await expect(async () => {
+      await press(selector)
+      await expect(box).toBeVisible({ timeout: 1_000 })
+    }).toPass({ timeout: 15_000 })
+  }
+  const add = async (selector: string) => {
+    await composer.getByRole('button', { name: 'Add another spot' }).click()
+    await expect(tools.getByText('1 spot')).toBeVisible()
+    await press(selector)
+    await expect(tools.getByText('2 spots')).toBeVisible()
+    await tools.getByRole('button', { name: 'Done selecting' }).click()
+    await expect(composer.getByText('2 spots')).toBeVisible()
+  }
+  const send = async () => {
+    const submit = composer.getByRole('button', { name: 'Send' })
+    await expect(submit).not.toHaveAttribute('aria-disabled', 'true')
+    await submit.click()
+    await expect(composer).toHaveCount(0)
+  }
+  try {
+    await login(p, 'user@example.com')
+    const created = await write(p.request, 'POST', `/api/v1/drops?type=site&slug=${name}`, zipDir(fixtureDir, { 'index.html': figures }), 'application/zip')
+    expect(created.status()).toBe(202)
+    await expect.poll(async () => (await liveVersion(p.request, name))?.status, { timeout: 60_000 }).toBe('live')
+    await p.goto(`/drops/${name}`)
+    await viewer.getByRole('button', { name: 'Hide panel' }).click()
+    await expect(viewer.getByRole('textbox', { name: 'Add a comment' })).toHaveCount(0)
+
+    // The figure updates twice on the same node. Only the last value will match on reload.
+    const first = 'Compare the total with the goal'
+    await total('Total 12,400')
+    await tools.getByRole('button', { name: 'Pin a comment' }).click()
+    await pick('#total')
+    await box.fill(first)
+    await total('Total 12,500')
+    await composer.getByRole('button', { name: 'Add another spot' }).click()
+    await expect(tools.getByText('1 spot')).toBeVisible()
+    await press('#total', 13)
+    await expect(tools.getByText('0 spots')).toBeVisible()
+    await tools.getByRole('button', { name: 'Undo selection' }).click()
+    await expect(tools.getByText('1 spot')).toBeVisible()
+    await tools.getByRole('button', { name: 'Cancel selection' }).click()
+    await expect(box).toHaveValue(first)
+    await add('#goal')
+    await total('Total 12,650')
+    await send()
+
+    // Even with no surviving pin and the sidebar closed the draft can be recovered.
+    const second = 'Show these as percentages'
+    const missing = composer.getByRole('status').filter({ hasText: 'no longer on the page' })
+    await tools.getByRole('button', { name: 'Pin a comment' }).click()
+    await pick('#estimate')
+    await box.fill(second)
+    await frame.locator('#estimate').evaluate((el) => el.remove())
+    await expect(missing).toBeVisible()
+    await expect(box).toHaveValue(second)
+    await composer.getByRole('button', { name: 'Replace missing spot' }).click()
+    await pick('#margin')
+    await expect(missing).toHaveCount(0)
+    await add('#cost')
+    await frame.locator('#cost').evaluate((el) => el.remove())
+    await expect(missing).toBeVisible()
+    await composer.getByRole('button', { name: 'Remove missing spot' }).click()
+    await expect(missing).toHaveCount(0)
+    await expect(box).toHaveValue(second)
+    await add('#profit')
+    await send()
+
+    await p.reload()
+    const { items } = await (await p.request.get(`${baseURL}/api/v1/drops/${name}/comments`)).json()
+    expect(items).toHaveLength(2)
+    expect(items).toContainEqual(expect.objectContaining({ body: first, anchor: expect.objectContaining({ selector: '#total', text: 'Total 12,650' }) }))
+    for (const [number, body, spots] of [[1, first, ['#total', '#goal']], [2, second, ['#margin', '#profit']]] as const) {
+      const card = viewer.getByRole('dialog', { name: new RegExp(`^Comment ${number} from `) })
+      for (const selector of spots) {
+        await expect(async () => {
+          await press(selector, 13)
+          await expect(card.getByText(body)).toBeVisible({ timeout: 1_000 })
+        }).toPass({ timeout: 15_000 })
+        await expect(card.getByText('2 spots')).toBeVisible()
+        await p.keyboard.press('Escape')
+        await expect(card).toHaveCount(0)
+      }
+    }
+  } finally {
+    const gone = await write(p.request, 'DELETE', `/api/v1/drops/${name}`).catch(() => null)
+    await context.close()
+    expect(gone && [204, 404].includes(gone.status()), `cleanup of ${name} answered ${gone?.status() ?? 'no response'}`).toBeTruthy()
+  }
+})
 
 const atSlug = `e2e-${runId}-pins-at`
 

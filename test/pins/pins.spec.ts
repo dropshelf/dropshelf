@@ -62,6 +62,7 @@ function drift(frame: Frame, selectors: Record<string, string>) {
 test('handshake answers within 2 seconds with the page key', async ({ page }) => {
   await open(page, '/')
   const ready = await page.evaluate(() => window.dash.ready)
+  expect(ready.groups).toBe(true)
   expect(ready.path).toBe('/')
   expect(ready.width).toBe(900)
   expect(ready.height).toBeGreaterThan(1800)
@@ -502,6 +503,59 @@ const TITLE: Spot = { selector: '#title', tag: 'b', text: 'Sales dashboard', poi
 const MARCH: Spot = { selector: BAR.selector, tag: BAR.tag, text: BAR.text, point: { x: 0.5, y: 0.5 } }
 const groupMode = (page: Page, on: boolean, spots: Spot[]) =>
   page.evaluate((mode) => window.dash.send({ type: 'od:mode', group: true, ...mode }), { on, spots })
+
+const draftLabels = (page: Page) =>
+  page.evaluate(() => window.dash.all.filter((m: { type: string }) => m.type === 'od:draft').at(-1)?.spots)
+
+test('a removed draft spot cannot move to a sibling with the same text', async ({ page }) => {
+  const frame = await open(page, '/')
+  await frame.locator('#title').evaluate((el) => { el.innerHTML = '<button>Vote</button><button>Vote</button>' })
+  const buttons = [1, 2].map((n) => ({ selector: `#title > button:nth-of-type(${n})`, tag: 'button', text: 'Vote' }))
+  await groupMode(page, false, buttons)
+  await expect(frame.locator('.draft:visible')).toHaveCount(2)
+  await frame.locator('#title button').first().evaluate((el) => el.remove())
+  await expect.poll(() => draftLabels(page)).toEqual([
+    { selector: buttons[0].selector, text: null }, { selector: buttons[1].selector, text: 'Vote' },
+  ])
+  await groupMode(page, true, buttons)
+  await expect(frame.getByRole('button', { name: 'Remove spot' })).toHaveCount(1)
+})
+
+test('a draft follows a label updated by changing visibility', async ({ page }) => {
+  const frame = await open(page, '/')
+  const title = frame.locator('#title')
+  await title.evaluate((el) => { el.innerHTML = '<span>March</span><span hidden>April</span>' })
+  await groupMode(page, false, [{ ...TITLE, text: 'March' }])
+  await expect.poll(() => draftLabels(page)).toEqual([{ selector: '#title', text: 'March' }])
+  await title.evaluate((el) => el.querySelectorAll('span').forEach((span) => { span.hidden = !span.hidden }))
+  await expect.poll(() => draftLabels(page)).toEqual([{ selector: '#title', text: 'April' }])
+})
+
+test('a live draft follows the selected node through edits, undo and a missing spot', async ({ page }) => {
+  const frame = await open(page, '/')
+  const title = frame.locator('#title')
+  await groupMode(page, false, [TITLE])
+  await page.evaluate(() => window.dash.track('draft'))
+  await expect(frame.locator('.draft:visible')).toHaveCount(1)
+  await title.evaluate((el) => { el.textContent = 'Live total' })
+  await expect.poll(() => draftLabels(page)).toEqual([{ selector: '#title', text: 'Live total' }])
+  await groupMode(page, true, [TITLE, MARCH])
+  const remove = frame.getByRole('button', { name: 'Remove spot' })
+  await expect(remove).toHaveCount(2)
+  await groupMode(page, true, [MARCH])
+  await expect(remove).toHaveCount(1)
+  await groupMode(page, true, [TITLE, MARCH])
+  await expect(remove).toHaveCount(2)
+  await groupMode(page, false, [TITLE])
+  await expect.poll(() => lastRect(page)).toMatchObject({ id: 'draft', inView: true })
+  const previous = (await lastRect(page))!.rect
+  await title.evaluate((el) => el.remove())
+  await expect.poll(() => draftLabels(page)).toEqual([{ selector: '#title', text: null }])
+  await expect(frame.locator('.draft:visible')).toHaveCount(0)
+  expect((await lastRect(page))!.rect).toEqual(previous)
+  await page.evaluate(() => window.dash.mode(false))
+  await expect.poll(() => lastRect(page)).toMatchObject({ rect: null })
+})
 
 test('a viewer without grouping still gets a single pick with Shift held', async ({ page }) => {
   const frame = await open(page, '/')

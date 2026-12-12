@@ -4,6 +4,7 @@ import type { Anchor } from '../../api/types'
 import { detailOf } from '../../api/client'
 import ChangeRequestToggle from '../drop/ChangeRequestToggle'
 import SpotButton from '../drop/SpotButton'
+import MissingSpotNotice, { type MissingSpot } from '../drop/MissingSpotNotice'
 import { useCommentFields } from '../drop/CommentFields'
 import type { CommentDraft } from '../drop/useCommentDraft'
 import Button from '../ui/Button'
@@ -24,10 +25,11 @@ import Tooltip from '../ui/Tooltip'
  * It is a dialog without a focus trap: it takes the focus when it opens, and gives it back to where
  * it was when it goes.
  */
-export default function PinBox({ slug, draft, spot, settling, onCancel, onPosted, onEditSpots }: {
+export default function PinBox({ slug, draft, spot, missing, settling, onCancel, onPosted, onEditSpots }: {
   slug: string
   draft: CommentDraft
   spot: { anchor: Anchor; label: string }
+  missing?: MissingSpot
   settling: boolean
   /** Cancel and Esc: drop the spot and keep the text. */
   onCancel: () => void
@@ -55,7 +57,7 @@ export default function PinBox({ slug, draft, spot, settling, onCancel, onPosted
 
   function submit(e: FormEvent) {
     e.preventDefault()
-    if (settling) return
+    if (settling || missing) return
     send(spot.anchor, (anchor) => anchor && onPosted(anchor))
   }
 
@@ -92,6 +94,7 @@ export default function PinBox({ slug, draft, spot, settling, onCancel, onPosted
           />
           {mentions.list}
         </div>
+        {missing && <div className="px-1.5 pb-1.5"><MissingSpotNotice spot={missing} disabled={draft.sending} /></div>}
         <div className="flex items-center gap-1.5 px-1.5 pt-1.5 pb-1.5 shadow-[inset_0_1px_0_var(--line)]">
           <ChangeRequestToggle pressed={draft.changeRequest} onToggle={() => draft.setChangeRequest(!draft.changeRequest)} />
           {onEditSpots && <SpotButton count={1 + (spot.anchor.additional?.length ?? 0)} onEdit={onEditSpots} disabled={draft.sending} showCount />}
@@ -102,7 +105,7 @@ export default function PinBox({ slug, draft, spot, settling, onCancel, onPosted
             </Button>
           </Tooltip>
           <Tooltip label="Send">
-            <Button type="submit" size="icon-sm" aria-label="Send" disabled={!canSend} aria-disabled={settling || undefined} className="rounded-full shadow-none [&_svg]:size-[15px]">
+            <Button type="submit" size="icon-sm" aria-label="Send" disabled={!canSend || !!missing} aria-disabled={settling || undefined} className="rounded-full shadow-none [&_svg]:size-[15px]">
               <ArrowUp aria-hidden="true" />
             </Button>
           </Tooltip>

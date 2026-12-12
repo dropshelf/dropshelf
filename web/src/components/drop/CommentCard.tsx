@@ -268,16 +268,16 @@ export default function CommentCard({ comment: c, drop, me, highlight, highlight
   // reply has none. A pinned one is teal with the filled pin after it, as big as the avatar, and the
   // two are one link to the pin on the page; muted once resolved.
   const count = c.anchor?.additional?.length ? `${c.anchor.additional.length + 1} spots` : null
-  const spots = count && <span className="font-sans font-medium">{count}</span>
+  const spots = count && <span className="shrink-0 font-sans font-medium">{count}</span>
   const number = () => {
     if (c.number === null) return null
-    const plain = 'inline-flex h-5 shrink-0 items-center gap-1 font-mono text-xs leading-none'
+    const plain = cn('inline-flex h-5 shrink-0 items-center gap-1 font-mono text-xs leading-none', count && 'max-w-full')
     if (!pin) return <span className={cn(plain, 'font-medium text-faint')}>#{c.number}</span>
     const tone = isResolved ? 'text-text-muted' : 'text-accent-text'
     const glyph = <PinGlyph filled mark="none" className="size-4 shrink-0" />
     // A pin on another page of the drop says which: "#3 · /pricing", a long page cut in the middle,
     // whole in the tooltip and the name.
-    const where = pin.page !== undefined && <span className="font-sans font-medium whitespace-nowrap">· {pageLabel(pin.page)}</span>
+    const where = pin.page !== undefined && <span className={cn('font-sans font-medium whitespace-nowrap', count && 'truncate')}>· {pageLabel(pin.page)}</span>
     return pin.onShow ? (
       <Tooltip label={`Show${count ? ' ' + count : ''} on ${pin.page ?? 'the page'}`}>
         <button
@@ -409,7 +409,7 @@ export default function CommentCard({ comment: c, drop, me, highlight, highlight
       className="group/cm relative rounded-md px-2 py-3.5 text-label transition-colors duration-200 data-[highlight=true]:bg-accent-soft [li+&]:shadow-[0_-1px_0_var(--line)] data-[highlight=true]:shadow-none"
     >
       <div className="group/main">
-        <div className={cn('flex min-w-0 items-center gap-[7px]', count && '[@media(hover:none)]:flex-wrap')}>
+        <div className={cn('flex min-w-0 items-center gap-[7px]', count && 'flex-wrap')}>
           {number()}
           <Byline comment={c} me={me} />
           {/* The pill and the bar share the row's right end: the bar floats over the pill while it shows. */}

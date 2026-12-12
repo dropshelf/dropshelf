@@ -63,6 +63,38 @@ test('a disabled bridge is unavailable and says nothing', () => {
   expect(sent).toEqual([])
 })
 
+test('grouping requires an explicit acknowledgement from the script on each load', () => {
+  const r = bridge()
+  expect(r.result.current.groups).toBe(false)
+  from({ type: 'od:ready', path: '/', groups: true })
+  expect(r.result.current.groups).toBe(true)
+  // A route change keeps the same script. A reload can reach an older server.
+  from({ type: 'od:navigated', path: '/next' })
+  expect(r.result.current.groups).toBe(true)
+  act(() => r.result.current.onFrameLoad())
+  expect(r.result.current.groups).toBe(false)
+  from({ type: 'od:ready', path: '/next' })
+  expect(r.result.current.available).toBe(true)
+  expect(r.result.current.groups).toBe(false)
+  from({ type: 'od:ready', path: '/next', groups: true })
+  expect(r.result.current.groups).toBe(false)
+  act(() => r.result.current.onFrameLoad())
+  from({ type: 'od:ready', path: '/next', groups: 'true' })
+  expect(r.result.current.groups).toBe(false)
+})
+
+test('leaving a preview waits for the live script to confirm grouping again', () => {
+  const r = bridge()
+  from({ type: 'od:ready', path: '/', groups: true })
+  r.rerender({ on: false })
+  expect(r.result.current.groups).toBe(false)
+  r.rerender({ on: true })
+  expect(r.result.current.groups).toBe(false)
+  act(() => r.result.current.onFrameLoad())
+  from({ type: 'od:ready', path: '/', groups: true })
+  expect(r.result.current.groups).toBe(true)
+})
+
 test('od:picked, od:clicked, od:key, od:navigated and od:located reach the viewer', () => {
   const r = bridge()
   from({ type: 'od:ready', path: '/', width: 900, height: 2000 })
@@ -92,9 +124,23 @@ test('od:picked, od:clicked, od:key, od:navigated and od:located reach the viewe
   expect(r.result.current.located.get('C1')).toEqual({ found: false, visible: false })
 })
 
+test('live labels are limited to the current page and disappear on navigation', () => {
+  const r = bridge()
+  from({ type: 'od:ready', path: '/', groups: true })
+  const spots = [{ selector: '#a', text: 'Changed' }, { selector: '#b', text: null }]
+  from({ type: 'od:draft', path: '/', spots })
+  expect([...r.result.current.draftTexts]).toEqual([['#a', 'Changed'], ['#b', null]])
+  from({ type: 'od:draft', path: '/other', spots: [] })
+  from({ type: 'od:draft', path: '/', spots: [{ selector: '#a', text: { nested: true } }] })
+  from({ type: 'od:draft', path: '/', spots: [{ selector: '#a', text: 'x'.repeat(201) }] })
+  expect(r.result.current.draftTexts.get('#a')).toBe('Changed')
+  from({ type: 'od:navigated', path: '/new' })
+  expect(r.result.current.draftTexts.size).toBe(0)
+})
+
 test('grouping takes one spot per pick and only sends placement data to the frame', () => {
   const r = bridge()
-  from({ type: 'od:ready', path: '/' })
+  from({ type: 'od:ready', path: '/', groups: true })
   const picked = vi.fn()
   act(() => r.result.current.onPicked(picked))
   const spot = { selector: '#march', tag: 'p', text: 'March' }
@@ -116,7 +162,7 @@ test('grouping takes one spot per pick and only sends placement data to the fram
 
 test('a duplicate handshake cannot move a group to another page', () => {
   const r = bridge()
-  from({ type: 'od:ready', path: '/' })
+  from({ type: 'od:ready', path: '/', groups: true })
   act(() => r.result.current.setMode(true, [{ path: '/', selector: '#a', tag: 'p', text: '' }]))
   from({ type: 'od:ready', path: '/other' })
   expect(r.result.current.path).toBe('/')
@@ -209,10 +255,12 @@ test('available goes back to unknown when the drop changes, until the new frame 
   const ref = { current: frame }
   const r = renderHook(({ url }) => usePinBridge(ref, url, true), { initialProps: { url: `${DROP}/` } })
   act(() => r.result.current.onFrameLoad())
-  from({ type: 'od:ready', path: '/', width: 900, height: 2000 })
+  from({ type: 'od:ready', path: '/', width: 900, height: 2000, groups: true })
   expect(r.result.current.available).toBe(true)
+  expect(r.result.current.groups).toBe(true)
   r.rerender({ url: 'https://dinner.drop.example.com/' })
   expect(r.result.current.available).toBeNull()
+  expect(r.result.current.groups).toBe(false)
 })
 
 // ---- pointing at a marker, and where it is ----

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react'
 import type { Anchor } from '../../api/types'
-import { placement, type Placement, type Spot } from './pinSpots'
+import { MAX_SPOTS, placement, type Placement, type Spot } from './pinSpots'
 
 export type { Anchor }
 
@@ -16,9 +16,13 @@ export type Tracked = { id: string; rect: Rect | null; inView: boolean }
 export type PinBridge = {
   /** null while the handshake runs, false when the frame never answered or the bridge is disabled. */
   available: boolean | null
+  /** An older script can answer the handshake but only place a single spot. */
+  groups: boolean
   /** The frame's page key, from od:ready and od:navigated. */
   path: string | null
   located: Map<string, Located>
+  /** Current text of a picked element. Null means the element has disappeared. */
+  draftTexts: Map<string, string | null>
   /** The pin the pointer or the keyboard's focus is on in the frame, one the viewer sent, or null. */
   hovered: string | null
   /** Where the tracked marker is, once the frame has said; null before, and after a reload or a page change. */
@@ -68,9 +72,12 @@ export function usePinBridge(frame: RefObject<HTMLIFrameElement | null>, dropUrl
   // What the handshake settled, and for which drop: a new origin, or the bridge turned off and on,
   // is unknown again until its frame answers.
   const settledFor = enabled && origin ? origin : ''
-  const [settled, setSettled] = useState<{ for: string; value: boolean | null }>({ for: '', value: null })
-  const setAvailable = useCallback((value: boolean | null) => setSettled({ for: settledFor, value }), [settledFor])
+  const [settled, setSettled] = useState<{ for: string; value: boolean | null; groups: boolean }>({ for: settledFor, value: null, groups: false })
+  const setAvailable = useCallback((value: boolean | null, groups = false) => setSettled({ for: settledFor, value, groups }), [settledFor])
+  if (settled.for !== settledFor) setAvailable(null)
   const [path, setPath] = useState<string | null>(null)
+  const currentPath = useRef<string | null>(null)
+  const [draftTexts, setDraftTexts] = useState(new Map<string, string | null>())
   const [located, setLocated] = useState<Map<string, Located>>(() => new Map())
   const mode = useRef(false)
   const pins = useRef<PinSpec[]>([])
@@ -110,6 +117,7 @@ export function usePinBridge(frame: RefObject<HTMLIFrameElement | null>, dropUrl
     raf.current = 0
   }
   const forget = () => {
+    setDraftTexts(new Map())
     trackId.current = null
     highlighted.current = null
     dropWaiting()
@@ -150,8 +158,9 @@ export function usePinBridge(frame: RefObject<HTMLIFrameElement | null>, dropUrl
           if (ready.current) break
           ready.current = true
           stop()
-          setAvailable(true)
-          setPath(typeof d.path === 'string' ? d.path : null)
+          setAvailable(true, d.groups === true)
+          currentPath.current = typeof d.path === 'string' ? d.path : null
+          setPath(currentPath.current)
           // The same viewer can switch drops. Only replay selectors and element text on
           // the page they came from, before the new thread has supplied its pins.
           if (pinPage.current.origin !== origin || pinPage.current.path !== d.path) pins.current = []
@@ -161,6 +170,7 @@ export function usePinBridge(frame: RefObject<HTMLIFrameElement | null>, dropUrl
         case 'od:navigated':
           if (typeof d.path === 'string') {
             if (pinPage.current.path !== d.path) pins.current = []
+            currentPath.current = d.path
             setPath(d.path)
             forget()
             handlers.current.navigated?.()
@@ -195,6 +205,20 @@ export function usePinBridge(frame: RefObject<HTMLIFrameElement | null>, dropUrl
             setLocated(new Map(results.map((r) => [String(r.id), { found: !!r.found, visible: !!r.visible }])))
           }
           break
+        case 'od:draft': {
+          if (!ready.current || typeof d.path !== 'string' || d.path !== currentPath.current) break
+          // Only refresh text for existing picks. This message cannot add or move a spot.
+          if (!Array.isArray(d.spots) || d.spots.length > MAX_SPOTS) break
+          const labels = new Map<string, string | null>()
+          for (const spot of d.spots) {
+            if (typeof spot?.selector !== 'string' || !spot.selector || spot.selector.length > 512) return
+            const text = spot.text
+            if (text !== null && (typeof text !== 'string' || text.length > 400 || Array.from(text).length > 200)) return
+            labels.set(spot.selector, text)
+          }
+          setDraftTexts(labels)
+          break
+        }
         case 'od:picked': {
           const anchor = readSpot(d.anchor)
           if (anchor && isPlace(d.at)) handlers.current.picked?.({ anchor, at: { left: d.at.left, top: d.at.top }, ...(d.shift === true ? { shift: true } : {}) })
@@ -224,6 +248,7 @@ export function usePinBridge(frame: RefObject<HTMLIFrameElement | null>, dropUrl
     (on: boolean, spots?: Spot[]) => {
       // A group belongs to this page only and is never replayed across loads.
       mode.current = on && !spots
+      if (!spots) setDraftTexts((was) => was.size ? new Map() : was)
       send({ type: 'od:mode', on, ...(spots ? { group: true, spots: spots.map(placement) } : {}) })
     },
     [send],
@@ -276,8 +301,9 @@ export function usePinBridge(frame: RefObject<HTMLIFrameElement | null>, dropUrl
   const onNavigated = useCallback((fn: (() => void) | null) => void (handlers.current.navigated = fn), [])
   const onKey = useCallback((fn: ((k: PinKey) => void) | null) => void (handlers.current.key = fn), [])
 
-  const available = settledFor === '' ? false : settled.for === settledFor ? settled.value : null
-  return { available, path, located, hovered, tracked, setMode, setPins, focus, highlight, track, refocus, onPicked, onClicked, onPress, onNavigated, onKey, onFrameLoad }
+  const available = settledFor === '' ? false : settled.value
+  const groups = available === true && settled.groups
+  return { available, groups, path, located, draftTexts, hovered, tracked, setMode, setPins, focus, highlight, track, refocus, onPicked, onClicked, onPress, onNavigated, onKey, onFrameLoad }
 }
 
 /** A page can supply one pick at a time. Only the viewer builds a group. The API checks the limits too. */

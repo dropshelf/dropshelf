@@ -171,6 +171,17 @@
   let acceptsGroups = false
   let selection = []
   let draftTarget = null
+  // An edit round trip carries placement data, not DOM nodes. Keep the actual picks
+  // for this draft, including spots that Undo or Cancel can bring back.
+  const draftNodes = new Map()
+  let draftRect = null
+  let lastLabels = ''
+  function remember(selector, el) {
+    draftNodes.delete(selector)
+    draftNodes.set(selector, el)
+    // Eight current spots, eight before editing and up to 32 toggles of history.
+    if (draftNodes.size > 48) draftNodes.delete(draftNodes.keys().next().value)
+  }
   let hovered = null
   let pins = []
   let active = null
@@ -230,6 +241,10 @@
       const r = d.getBoundingClientRect()
       rect = { left: round(r.left), top: round(r.top), width: round(r.width), height: round(r.height) }
       inView = inViewport(r)
+      if (tracked === 'draft') draftRect = rect
+    } else if (tracked === 'draft' && !grouping && selection.length) {
+      // Keep the composer reachable if even the last element went away.
+      rect = draftRect ?? { left: innerWidth / 2, top: innerHeight / 2, width: 0, height: 0 }
     }
     const s = JSON.stringify([tracked, rect, inView])
     if (s === lastRect) return
@@ -325,12 +340,30 @@
   function drawSelection(origin, full) {
     if (grouping || !selection.length) placeOutline(outline, hovered?.isConnected ? hovered : null, false, origin)
     if (!selection.length) return
+    const spots = []
     for (const s of selection) {
-      if (!s.el?.isConnected && (full || s.el)) s.el = find(s)
-      const el = s.el && visible(s.el) ? s.el : null
+      // A selector can start pointing at a sibling when a list shrinks. Once picked,
+      // only the original node can bring this draft spot back without another pick.
+      if (!s.el && full) {
+        s.el = directMatch(s)
+        if (s.el) remember(s.selector, s.el)
+      }
+      const el = s.el?.isConnected && visible(s.el) ? s.el : null
+      if (acceptsGroups) {
+        if (!el) s.label = null
+        else if (full || s.label == null) s.label = textOf(el)
+        spots.push({ selector: s.selector, text: s.label })
+      }
       placeOutline(s.outline, el, true, origin)
       s.draft.style.display = el ? 'block' : 'none'
       if (el) placePin(s.draft, el, s.point, origin)
+    }
+    if (acceptsGroups) {
+      const labels = JSON.stringify(spots)
+      if (labels !== lastLabels) {
+        lastLabels = labels
+        post({ type: 'od:draft', path: pageKey(), spots })
+      }
     }
     if (grouping) return
     // Anchor the composer to the most recent spot in view. Keep that spot as the reader scrolls.
@@ -497,7 +530,10 @@
   if (document.body) new ResizeObserver(move).observe(document.body)
   new MutationObserver((records) => {
     const theirs = records.filter((r) => r.target !== host)
-    if (theirs.length) schedule(theirs.some((r) => r.type !== 'attributes'))
+    if (!theirs.length) return
+    // A class or hidden attribute can change the visible label without a text mutation.
+    for (const s of selection) s.label = null
+    schedule(theirs.some((r) => r.type !== 'attributes'))
   }).observe(document.documentElement, { subtree: true, childList: true, attributes: true, characterData: true })
   addEventListener('resize', move)
   document.addEventListener('scroll', (e) => {
@@ -611,6 +647,7 @@
     const c = caretAt(e.clientX, e.clientY, el)
     const point = c ? pointIn(el, c.x, c.top + c.height) : pointIn(el, e.clientX, e.clientY)
     const anchor = anchorOf(el, point)
+    remember(anchor.selector, el)
     const shift = acceptsGroups && e.shiftKey
     if (!grouping) {
       if (shift) setMode(true, selection)
@@ -623,6 +660,11 @@
   }
   function setMode(on, spots = null) {
     grouping = on && spots !== null
+    if (!on && !spots) {
+      draftNodes.clear()
+      draftRect = null
+    }
+    lastLabels = ''
     draftTarget = null
     draft.classList.remove('land')
     draft.style.display = 'none'
@@ -637,7 +679,9 @@
         d = i ? extras.appendChild(document.createElement('div')) : draft
         d.className = 'draft'
       }
-      return { ...s, el: s.el || find(s), outline: o, draft: d }
+      const el = s.el || draftNodes.get(s.selector) || directMatch(s)
+      if (el) remember(s.selector, el)
+      return { ...s, el, outline: o, draft: d }
     })
     hovered = null
     showCaret(null)
@@ -730,7 +774,7 @@
     if (m.type === 'od:hello') {
       // An older viewer always expects a click to end picking, even with Shift held.
       acceptsGroups = m.groups === true
-      post({ type: 'od:ready', path: pageKey(), width: innerWidth, height: document.documentElement.scrollHeight })
+      post({ type: 'od:ready', groups: true, path: pageKey(), width: innerWidth, height: document.documentElement.scrollHeight })
     } else if (m.type === 'od:mode') {
       const spots = m.group === true && Array.isArray(m.spots) ? m.spots.slice(0, 8).map(spotOf) : null
       setMode(!!m.on, spots)
