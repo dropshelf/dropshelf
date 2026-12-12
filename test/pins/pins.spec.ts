@@ -518,7 +518,7 @@ test('a viewer without grouping still gets a single pick with Shift held', async
   await expect(frame.locator('.catch')).toBeHidden()
 })
 
-test('Shift-click starts a group and further picks wait for the dashboard to toggle the checks', async ({ page }) => {
+test('Shift-click starts a group and further picks wait for the dashboard to toggle its pins', async ({ page }) => {
   const frame = await open(page, '/')
   const bar = await centre(page, frame, BAR.selector)
   const title = await centre(page, frame, '#title')
@@ -531,43 +531,49 @@ test('Shift-click starts a group and further picks wait for the dashboard to tog
   await expect.poll(picks).toMatchObject([{ shift: true, anchor: { selector: BAR.selector } }, { anchor: { selector: '#title' } }])
   expect((await picks())[1]).not.toHaveProperty('shift')
   await groupMode(page, true, [MARCH, TITLE])
-  const checks = frame.locator('.outline.sel:visible')
-  await expect(checks).toHaveText(['✓', '✓'])
-  await expect(frame.locator('.draft:visible')).toHaveCount(0)
-  await page.mouse.click(bar.x, bar.y)
+  const remove = frame.getByRole('button', { name: 'Remove spot' })
+  await expect(remove).toHaveCount(2)
+  await expect(frame.locator('.outline.sel')).toHaveCount(2)
+  await page.mouse.click(bar.x - 8, bar.y)
   await expect.poll(async () => (await picks())[2]?.anchor.selector).toBe(BAR.selector)
-  await expect(checks).toHaveCount(2)
+  await expect(remove).toHaveCount(2)
   await groupMode(page, true, [TITLE])
-  await expect(checks).toHaveCount(1)
-  const check = (await checks.boundingBox())!
-  const element = (await frame.locator('#title').boundingBox())!
-  for (const key of ['x', 'y', 'width', 'height'] as const) expect(check[key]).toBeCloseTo(element[key], 0)
+  await expect(remove).toHaveCount(1)
+  await remove.press('Enter')
+  await expect.poll(async () => (await picks())[3]?.anchor.selector).toBe(TITLE.selector)
   await groupMode(page, true, [])
-  await expect(checks).toHaveCount(0)
+  await expect(remove).toHaveCount(0)
   await page.mouse.click(bar.x, bar.y)
-  await expect.poll(async () => (await picks())[3]?.anchor.selector).toBe(BAR.selector)
+  await expect.poll(async () => (await picks())[4]?.anchor.selector).toBe(BAR.selector)
   expect(await frame.evaluate(() => document.body.dataset.clicked)).toBeUndefined()
 })
 
-test('group checks clear the text and stay inside the frame at the top right edge', async ({ page }) => {
+test('the red remove pin stays at the draft point and targets its spot even over a neighbour', async ({ page }) => {
   const frame = await open(page, '/')
-  await groupMode(page, true, [MARCH])
-  const check = frame.locator('.outline.sel .check')
-  await expect(check).toBeVisible()
-  const bar = (await frame.locator(BAR.selector).boundingBox())!
-  const badge = (await check.boundingBox())!
-  expect(badge.x + badge.width / 2).toBeGreaterThan(bar.x + bar.width)
-  expect(badge.y + badge.height / 2).toBeLessThan(bar.y)
-  const viewport = (await page.locator('#f').boundingBox())!
-  await frame.locator(BAR.selector).evaluate((el) => {
-    Object.assign((el as HTMLElement).style, { position: 'absolute', right: '0', margin: '0' })
-    el.scrollIntoView()
-  })
-  await expect.poll(async () => Math.abs((await check.boundingBox())!.y - viewport.y)).toBeLessThan(4)
-  const edge = (await check.boundingBox())!
-  expect(edge.y).toBeGreaterThanOrEqual(viewport.y)
-  expect(edge.x + edge.width).toBeLessThanOrEqual(viewport.x + viewport.width)
-  expect(await frame.evaluate(() => document.documentElement.scrollWidth)).toBe(900)
+  const march = { ...MARCH, point: { x: 0.95, y: 0.5 } }
+  await pins(page, [BAR])
+  const saved = frame.getByRole('button', { name: 'Comment 3' })
+  await groupMode(page, false, [march])
+  const draft = frame.locator('.draft:visible')
+  await expect(draft).toBeVisible()
+  const original = (await draft.boundingBox())!
+  await groupMode(page, true, [march])
+  const remove = frame.getByRole('button', { name: 'Remove spot' })
+  await expect(remove).toBeVisible()
+  expect(await remove.boundingBox()).toEqual(original)
+  await expect(remove.locator('svg')).toBeVisible()
+  await expect(remove.locator('.g')).toHaveCSS('background-color', 'rgb(194, 38, 30)')
+  await expect(saved).toHaveText('3')
+  // The teardrop's tip is on March but its centre lies on April.
+  const april = (await frame.locator('#chart > div:nth-of-type(4)').boundingBox())!
+  expect(original.x + original.width / 2).toBeGreaterThan(april.x)
+  await remove.click()
+  await expect.poll(() => page.evaluate(() => window.dash.picked)).toMatchObject([{ anchor: { selector: march.selector } }])
+  expect(await page.evaluate(() => window.dash.clicked)).toEqual([])
+  await groupMode(page, false, [march])
+  await expect(remove).toHaveCount(0)
+  expect(await draft.boundingBox()).toEqual(original)
+  await expect(saved).toBeVisible()
 })
 
 test('Shift-click from a single or grouped draft picks without dismissing it or activating the page', async ({ page }) => {
@@ -622,6 +628,8 @@ test.describe('group picker on touch screens', () => {
     await page.touchscreen.tap(at.x, at.y)
     await page.touchscreen.tap(at.x, at.y)
     await expect.poll(() => page.evaluate(() => window.dash.picked)).toMatchObject([{ anchor: { selector: BAR.selector } }, { anchor: { selector: BAR.selector } }])
+    await frame.getByRole('button', { name: 'Remove spot' }).tap()
+    await expect.poll(() => page.evaluate(() => window.dash.picked[2]?.anchor.selector)).toBe(TITLE.selector)
     expect(await page.evaluate(() => window.dash.clicked)).toEqual([])
     await frame.evaluate(() => { location.hash = '#/next' })
     await expect(frame.locator('.outline.sel:visible')).toHaveCount(0)

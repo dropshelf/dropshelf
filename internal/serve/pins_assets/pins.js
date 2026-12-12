@@ -134,8 +134,6 @@
     .caret{position:fixed;display:none;width:2px;margin-left:-1px;border-radius:1px;background:#0D9488;pointer-events:none}
     @media (prefers-reduced-motion:reduce){.outline{transition:none}}
     .outline.sel{border-color:#2DD4BF;box-shadow:0 0 0 3px rgba(45,212,191,.18)}
-    .check{position:absolute;top:0;right:0;width:18px;height:18px;border-radius:50%;background:#0D9488;color:#fff;
-      font:bold 13px/18px system-ui,sans-serif;text-align:center;box-shadow:0 0 0 1.5px #fff}
     .draft{position:absolute;display:none;width:26px;height:26px;border-radius:4px 13px 13px 13px;background:#2DD4BF;
       box-shadow:inset 0 0 0 1.5px #fff,0 1px 2px rgba(15,23,42,.25),0 4px 10px rgba(15,23,42,.18);pointer-events:none;box-sizing:border-box}
     .draft.land{animation:land 1.2s cubic-bezier(.2,.8,.2,1) .1s 1}
@@ -151,6 +149,8 @@
     .g{display:block;width:26px;height:26px;border-radius:inherit;background:#115E59;
       box-shadow:inset 0 0 0 1.5px #fff,0 1px 2px rgba(15,23,42,.25),0 4px 10px rgba(15,23,42,.18);box-sizing:border-box}
     .pin.done .g{background:#94A3B8}
+    .pin.remove{z-index:2}
+    .pin.remove .g{display:grid;place-items:center;background:#C2261E}
     .pin.act .g{box-shadow:inset 0 0 0 1.5px #fff,0 0 0 3px #5EEAD4,0 4px 10px rgba(15,23,42,.18)}
     .pin.emph{box-shadow:0 0 0 3px #5EEAD4}
   </style><div class="catch"></div><div class="outline"></div><div class="caret"></div><div class="pins"></div><div class="draft"></div><div class="selection"></div>`
@@ -306,17 +306,20 @@
     if (place(o, el, at0, at0, origin, fixed)) moving.push([o, el, at0, at0])
   }
 
-  function placeChecks() {
-    if (!grouping) return
-    // Straddle the top right corner, clear of the text. Tuck the check inside the outline
-    // where it meets the viewport edge, without extending the page's scrollable width.
-    for (const s of selection) {
-      if (!s.el) continue
-      const r = s.el.getBoundingClientRect()
-      const check = s.outline.firstChild
-      check.style.top = clamp(-r.top, -15, 0) + 'px'
-      check.style.right = clamp(r.right - document.documentElement.clientWidth, -15, 0) + 'px'
-    }
+  function removeButton({ selector, tag, text }) {
+    const d = document.createElement('button')
+    d.type = 'button'
+    d.className = 'pin remove'
+    d.setAttribute('aria-label', 'Remove spot')
+    d.setAttribute('aria-description', text || tag)
+    d.innerHTML = '<span class="g"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><path d="M5 5L19 19M19 5L5 19"/></svg></span>'
+    d.addEventListener('click', (e) => {
+      e.stopPropagation()
+      // The pin may overlap a neighbour. Toggle the original spot without picking what lies beneath.
+      const anchor = { path: pageKey(), selector, tag, text }
+      post({ type: 'od:picked', anchor, at: { left: e.clientX, top: e.clientY } })
+    }, { once: true })
+    return d
   }
 
   function drawSelection(origin, full) {
@@ -326,11 +329,10 @@
       if (!s.el?.isConnected && (full || s.el)) s.el = find(s)
       const el = s.el && visible(s.el) ? s.el : null
       placeOutline(s.outline, el, true, origin)
-      if (grouping) continue
       s.draft.style.display = el ? 'block' : 'none'
       if (el) placePin(s.draft, el, s.point, origin)
     }
-    if (grouping) return placeChecks()
+    if (grouping) return
     // Anchor the composer to the most recent spot in view. Keep that spot as the reader scrolls.
     if (!draftTarget || draftTarget.style.display === 'none') {
       const drawn = selection.map((s) => s.draft).filter((d) => d.style.display === 'block')
@@ -481,7 +483,6 @@
         d.style.left = r.left + dx(r) + 'px'
         d.style.top = r.top + dy(r) + 'px'
       }
-      placeChecks()
       if (trackedMoves) report()
       requestAnimationFrame(step)
     }
@@ -503,9 +504,8 @@
     if (e.target !== document) move()
   }, true)
   for (const type of ['load', 'transitionend', 'animationend']) addEventListener(type, move, true)
-  // Scrolling moves the tracked marker and the checks relative to the viewport.
+  // Scrolling moves the tracked marker relative to the viewport.
   addEventListener('scroll', report, true)
-  addEventListener('scroll', placeChecks, true)
   // A press on the page, outside anything of ours, puts away what the dashboard has open beside the
   // tracked marker. It is said only while something is tracked, and says nothing of where.
   // A finger that goes down may be starting a scroll, so a touch is a press only once it is lifted
@@ -630,12 +630,9 @@
     selection = (spots || []).map((s, i) => {
       const o = grouping || i ? extras.appendChild(document.createElement('div')) : outline
       o.className = 'outline'
-      let d = null
+      let d
       if (grouping) {
-        const check = o.appendChild(document.createElement('span'))
-        check.className = 'check'
-        check.textContent = '✓'
-        check.setAttribute('aria-hidden', 'true')
+        d = extras.appendChild(removeButton(s))
       } else {
         d = i ? extras.appendChild(document.createElement('div')) : draft
         d.className = 'draft'

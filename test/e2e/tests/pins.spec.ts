@@ -127,6 +127,9 @@ test('a pinned comment, a deploy, and the spot that went', async ({ browser }) =
   }
 })
 
+// The centre of March's pin sits below the short line, in the gap before Churn.
+const grouped = page('<p id="march" style="line-height:16px;margin-bottom:32px">March</p><p id="churn" style="padding:8px">Churn</p>')
+
 for (const input of ['mouse', 'touch']) {
   test(`a grouped pin keeps one draft and opens one thread at both spots by ${input}`, async ({ browser }) => {
     const name = `e2e-${runId}-pins-${input}`
@@ -140,7 +143,7 @@ for (const input of ['mouse', 'touch']) {
       // The account menu login waits for is hidden on narrow screens.
       await login(p, 'user@example.com')
       if (touch) await p.setViewportSize({ width: 390, height: 844 })
-      const created = await write(p.request, 'POST', `/api/v1/drops?type=site&slug=${name}`, zipDir(fixtureDir, { 'index.html': v1 }), 'application/zip')
+      const created = await write(p.request, 'POST', `/api/v1/drops?type=site&slug=${name}`, zipDir(fixtureDir, { 'index.html': grouped }), 'application/zip')
       expect(created.status()).toBe(202)
       await expect.poll(async () => (await liveVersion(p.request, name))?.status, { timeout: 60_000 }).toBe('live')
       await p.goto(`/drops/${name}`)
@@ -166,13 +169,18 @@ for (const input of ['mouse', 'touch']) {
       await press(tools.getByRole('button', { name: 'Done selecting' }))
       await expect(box).toHaveValue('Match the labels')
 
-      // Dropping the first spot and then cancelling must restore both spots and the latest draft.
+      // Remove March through its × outside the element. Only Churn should remain, so
+      // pressing the Churn element away from its pin empties the selection.
       const words = 'Match the labels on both figures'
       await box.fill(words)
       await press(composer.getByRole('button', { name: 'Edit spots' }))
       await expect(tools.getByText('2 spots')).toBeVisible()
-      await pressSpot('#march')
+      await pressSpot('#march', 13)
       await expect(tools.getByText('1 spot')).toBeVisible()
+      await pressSpot('#churn', -12)
+      await expect(tools.getByText('0 spots')).toBeVisible()
+
+      // Cancelling restores both spots and the latest draft.
       await press(tools.getByRole('button', { name: 'Cancel selection' }))
       await expect(box).toHaveValue(words)
       await expect(change).toHaveAttribute('aria-pressed', 'true')
