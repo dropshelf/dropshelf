@@ -8,7 +8,7 @@ const sources = import.meta.glob(['../**/*.{ts,tsx}', '!../**/*.test.{ts,tsx}'],
 // The only places a modal radius belongs.
 const LG = ['../components/ui/Dialog.tsx', '../components/ui/Overlay.tsx', '../components/viewer/Viewer.tsx']
 // Literal radii with a reason: the pin's teardrop, and a link's stretched box taking its card's corners.
-const LITERALS = new Set(['rounded-[3px_13px_13px_13px]', 'rounded-[inherit]'])
+const LITERALS = new Set(['rounded-[4px_13px_13px_13px]', 'rounded-[inherit]'])
 
 // Class names on code lines; prose in comments ("rounded down") is not a class.
 function classes(src: string): string[] {

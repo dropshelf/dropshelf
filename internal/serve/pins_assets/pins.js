@@ -126,25 +126,23 @@
     .caret{position:fixed;display:none;width:2px;margin-left:-1px;border-radius:1px;background:#0D9488;pointer-events:none}
     @media (prefers-reduced-motion:reduce){.outline{transition:none}}
     .outline.sel{border-color:#2DD4BF;box-shadow:0 0 0 3px rgba(45,212,191,.18)}
-    .draft{position:absolute;display:none;width:26px;height:26px;border-radius:3px 13px 13px 13px;background:#2DD4BF;
-      border:2px solid #fff;box-shadow:0 2px 6px rgba(15,23,42,.35);pointer-events:none;box-sizing:border-box}
+    .draft{position:absolute;display:none;width:26px;height:26px;border-radius:4px 13px 13px 13px;background:#2DD4BF;
+      box-shadow:inset 0 0 0 1.5px #fff,0 1px 2px rgba(15,23,42,.25),0 4px 10px rgba(15,23,42,.18);pointer-events:none;box-sizing:border-box}
     .draft.land{animation:land 1.2s cubic-bezier(.2,.8,.2,1) .1s 1}
-    @keyframes land{0%{box-shadow:0 0 0 0 rgba(45,212,191,.5),0 2px 6px rgba(15,23,42,.35)}
-      100%{box-shadow:0 0 0 10px rgba(45,212,191,0),0 2px 6px rgba(15,23,42,.35)}}
+    @keyframes land{0%{box-shadow:inset 0 0 0 1.5px #fff,0 1px 2px rgba(15,23,42,.25),0 4px 10px rgba(15,23,42,.18),0 0 0 0 rgba(45,212,191,.5)}
+      100%{box-shadow:inset 0 0 0 1.5px #fff,0 1px 2px rgba(15,23,42,.25),0 4px 10px rgba(15,23,42,.18),0 0 0 10px rgba(45,212,191,0)}}
     @media (prefers-reduced-motion:reduce){.draft.land{animation:none}}
     .outline.fixed,.pin.fixed,.draft.fixed{position:fixed}
-    .pin{position:absolute;display:block;width:26px;height:26px;margin:0;padding:0;border:0;border-radius:3px 13px 13px 13px;
-      background:none;color:#fff;font:600 12px/22px ui-monospace,SFMono-Regular,Menlo,monospace;text-align:center;
+    .pin{position:absolute;display:block;width:26px;height:26px;margin:0;padding:0;border:0;border-radius:4px 13px 13px 13px;
+      background:none;color:#fff;font:600 12px/26px ui-monospace,SFMono-Regular,Menlo,monospace;text-align:center;
       appearance:none;-webkit-appearance:none;outline:none;pointer-events:auto;cursor:pointer;box-sizing:border-box;
       user-select:none;-webkit-user-select:none;-webkit-tap-highlight-color:transparent;touch-action:manipulation}
     .pin:focus-visible{outline:2px solid #0D9488;outline-offset:5px}
-    .g{display:block;width:26px;height:26px;border-radius:inherit;background:#115E59;border:2px solid #fff;
-      box-shadow:0 2px 6px rgba(15,23,42,.35);box-sizing:border-box;transform-origin:0 0;
-      transition:transform .2s cubic-bezier(.2,.8,.2,1)}
+    .g{display:block;width:26px;height:26px;border-radius:inherit;background:#115E59;
+      box-shadow:inset 0 0 0 1.5px #fff,0 1px 2px rgba(15,23,42,.25),0 4px 10px rgba(15,23,42,.18);box-sizing:border-box}
     .pin.done .g{background:#94A3B8}
-    .pin.act .g{box-shadow:0 0 0 3px #5EEAD4,0 2px 6px rgba(15,23,42,.35)}
-    .pin.emph .g{transform:scale(1.15);transition:transform .32s cubic-bezier(.34,1.56,.64,1)}
-    @media (prefers-reduced-motion:reduce){.g{transition:none}.pin.emph .g{transform:none}.pin.emph{box-shadow:0 0 0 3px #5EEAD4}}
+    .pin.act .g{box-shadow:inset 0 0 0 1.5px #fff,0 0 0 3px #5EEAD4,0 4px 10px rgba(15,23,42,.18)}
+    .pin.emph{box-shadow:0 0 0 3px #5EEAD4}
   </style><div class="catch"></div><div class="outline"></div><div class="caret"></div><div class="pins"></div><div class="draft"></div>`
   const catcher = root.querySelector('.catch')
   const outline = root.querySelector('.outline')
@@ -166,7 +164,7 @@
   let pins = []
   let active = null
   const divs = new Map() // pin id -> its marker
-  // A marker is emphasised, a little larger from its tip, while it is pointed at: the pointer is on
+  // A marker is emphasised, with a ring in light teal and no motion, while it is pointed at: the pointer is on
   // it, the keyboard's focus is on it, the dashboard highlights it (its comment is pointed at in the
   // panel), or it was just tapped. The dashboard hears which one the pointer or the focus is on, one
   // id at a time, and only when it changes.

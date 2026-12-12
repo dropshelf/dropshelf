@@ -493,12 +493,12 @@ test("a page the drop frames itself keeps its links: only the dashboard's frame 
   expect(tabs).toBe(0)
 })
 
-// ---- markers are buttons, and grow a little when pointed at ----
+// ---- markers are buttons, and wear a ring when pointed at ----
 
 const BAR: Spec = { id: 'bar', number: 3, selector: '#chart > div:nth-of-type(3)', tag: 'div', text: 'Mar' }
 const DEEP: Spec = { id: 'deep', number: 4, selector: '#deep', tag: 'p', text: 'Footnote far down the page' }
 
-/** What a marker looks like where it is drawn: its classes, its box, and its glyph's transform. */
+/** What a marker looks like where it is drawn: its classes, its box, its ring, and its glyph's transform. */
 function marker(frame: Frame, id: string) {
   return frame.evaluate((pinId) => {
     const host = [...document.documentElement.children].find((c) => c.shadowRoot?.querySelector('.pins'))!
@@ -523,6 +523,25 @@ async function middle(page: Page, frame: Frame, id: string) {
 const hover = (page: Page) => page.evaluate(() => window.dash.hover as string | null | undefined)
 /** Every od:hover the dashboard was sent, in order. */
 const hovers = (page: Page) => page.evaluate(() => window.dash.all.filter((m: { type: string }) => m.type === 'od:hover').map((m: { id: string | null }) => m.id) as (string | null)[])
+
+test('a marker is a 26px teardrop with a thin white edge drawn inside it, and the draft pin has its shape', async ({ page }) => {
+  const frame = await open(page, '/form')
+  await pins(page, [{ id: 'para', number: 3, selector: '#para', tag: 'p', text: 'A paragraph' }])
+  await expect(frame.getByRole('button', { name: 'Comment 3' })).toBeVisible()
+  const look = await frame.evaluate(() => {
+    const root = [...document.documentElement.children].find((c) => c.shadowRoot?.querySelector('.pins'))!.shadowRoot!
+    const of = (el: Element) => {
+      const s = getComputedStyle(el)
+      // The edge is a shadow inside the shape, so it is as thin on a screen of one pixel to the point.
+      return { tip: s.borderTopLeftRadius, round: s.borderBottomRightRadius, border: s.borderTopWidth, edge: /inset/.test(s.boxShadow) && /rgb\(255, 255, 255\)/.test(s.boxShadow) }
+    }
+    const g = root.querySelector('.pin .g')!
+    const r = g.getBoundingClientRect()
+    return { pin: of(g), draft: of(root.querySelector('.draft')!), size: [r.width, r.height], line: getComputedStyle(root.querySelector('.pin')!).lineHeight }
+  })
+  const shape = { tip: '4px', round: '13px', border: '0px', edge: true }
+  expect(look).toEqual({ pin: shape, draft: shape, size: [26, 26], line: '26px' })
+})
 
 test('a marker is a button named for its number, and Tab reaches it', async ({ page, browserName }) => {
   const frame = await open(page, '/form')
@@ -597,33 +616,27 @@ test('a highlight emphasises its marker and never scrolls', async ({ page }) => 
   expect(await frame.evaluate(() => scrollY)).toBe(0)
 })
 
-test("the emphasis scales the glyph from its tip and leaves the button's box alone", async ({ page }) => {
-  const frame = await open(page, '/')
-  await pins(page, [BAR])
-  await expect.poll(() => marker(frame, 'bar')).not.toBeNull()
-  const before = (await marker(frame, 'bar'))!
-  expect(before.transform).toBe('none')
-  await page.evaluate(() => window.dash.highlight('bar'))
-  await expect.poll(async () => (await marker(frame, 'bar'))!.emph).toBe(true)
-  // The spring passes 1.15 on its way, so wait for it to settle.
-  await expect.poll(async () => (await marker(frame, 'bar'))!.transform).toBe('matrix(1.15, 0, 0, 1.15, 0, 0)')
-  const during = (await marker(frame, 'bar'))!
-  expect(during.box).toEqual(before.box)
-  expect(during.transform).toBe('matrix(1.15, 0, 0, 1.15, 0, 0)')
-  expect(during.origin).toBe('0px 0px')
-})
-
-test('with reduced motion the emphasis is a ring and no transform', async ({ page }) => {
-  await page.emulateMedia({ reducedMotion: 'reduce' })
-  const frame = await open(page, '/')
-  await pins(page, [BAR])
-  await expect.poll(() => marker(frame, 'bar')).not.toBeNull()
-  await page.evaluate(() => window.dash.highlight('bar'))
-  await expect.poll(async () => (await marker(frame, 'bar'))!.emph).toBe(true)
-  await page.waitForTimeout(400)
-  const m = (await marker(frame, 'bar'))!
-  expect(m.transform).toBe('none')
-  expect(m.shadow).toContain('rgb(94, 234, 212)')
+test("the emphasis is a ring around the marker, at once: nothing grows or moves, with or without reduced motion", async ({ page }) => {
+  for (const reducedMotion of ['no-preference', 'reduce'] as const) {
+    await page.emulateMedia({ reducedMotion })
+    const frame = await open(page, '/')
+    await pins(page, [BAR])
+    await expect.poll(() => marker(frame, 'bar')).not.toBeNull()
+    const before = (await marker(frame, 'bar'))!
+    expect(before.shadow).not.toContain('rgb(94, 234, 212)')
+    await page.evaluate(() => window.dash.highlight('bar'))
+    await expect.poll(async () => (await marker(frame, 'bar'))!.emph).toBe(true)
+    // No transition to wait out: the ring is there in the same frame, and the glyph never transforms.
+    const during = (await marker(frame, 'bar'))!
+    expect(during.shadow).toContain('rgb(94, 234, 212)')
+    expect(during.transform).toBe('none')
+    expect(during.box).toEqual(before.box)
+    expect(await frame.evaluate(() => {
+      const root = [...document.documentElement.children].find((c) => c.shadowRoot?.querySelector('.pins'))!.shadowRoot!
+      const g = getComputedStyle(root.querySelector('.pin .g')!)
+      return [g.transitionDuration, getComputedStyle(root.querySelector('.pin')!).transitionDuration]
+    })).toEqual(['0s', '0s'])
+  }
 })
 
 test('the draft pin does not emphasise', async ({ page }) => {
