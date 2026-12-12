@@ -24,15 +24,80 @@ const sameBox = (a: Box, b: Box) => a.left === b.left && a.top === b.top && a.wi
  *
  * The layer lets presses through to the page; only the child takes them. It says the stage's height
  * as --stage-h, for the child to limit its own by.
+ *
+ * The child grows a little out of the corner by its pin as it appears, and again when it is placed
+ * at another pin; as it goes, a copy of it shrinks back. Neither happens for a reader who asked for
+ * reduced motion.
+ *
+ * With reach, the gap between the pin and the child is covered by a strip nobody sees, as tall or as
+ * wide as the pin, that says the pointer came and went as the child does. A pointer on its way from
+ * the pin to the child is then never on neither. The strip takes the presses that land on it.
  */
+/** How long the child takes to come, and to go: short, so nothing waits on it. */
+const COME = 100
+const GO = 100
+const SMALL = { opacity: 0, transform: 'scale(.96)' }
+const FULL = { opacity: 1, transform: 'none' }
+
+/** The corner of the child nearest its pin, which it grows out of and shrinks back to. */
+const CORNER: Record<Side, string> = { 'below-right': 'left top', 'below-left': 'right top', 'above-right': 'left bottom', 'above-left': 'right bottom' }
+
+/** Whether el can be moved: the browser animates elements, and the reader has not asked for less motion. */
+const moves = (el: HTMLElement) => typeof el.animate === 'function' && !(typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches)
+
+/**
+ * leave draws the child going, after it has gone: a copy of it, where it was, shrinking back to its
+ * pin. The copy is a picture. It takes no press and no focus, is not read out, and carries no id and
+ * no card mark, so nothing that looks for the child finds it.
+ */
+function leave(el: HTMLElement, layer: HTMLElement, host: HTMLElement) {
+  const ghost = document.createElement('div')
+  ghost.dataset.pinGhost = ''
+  ghost.className = 'pointer-events-none absolute inset-0'
+  ghost.style.cssText = layer.style.cssText
+  ghost.setAttribute('aria-hidden', 'true')
+  ghost.inert = true
+  const copy = el.cloneNode(true) as HTMLElement
+  copy.classList.remove('pointer-events-auto')
+  for (const n of copy.querySelectorAll('[id], [data-pin-card]')) {
+    n.removeAttribute('id')
+    n.removeAttribute('data-pin-card')
+  }
+  // A copy of a text box does not copy what was typed in it.
+  const typed = el.querySelectorAll('textarea')
+  copy.querySelectorAll('textarea').forEach((t, i) => (t.value = typed[i]?.value ?? ''))
+  ghost.append(copy)
+  host.append(ghost)
+  const done = () => ghost.remove()
+  copy.animate([FULL, SMALL], { duration: GO, easing: 'ease-in', fill: 'forwards' }).onfinish = done
+  // An animation that is cancelled never finishes.
+  setTimeout(done, GO + 200)
+}
+
+/**
+ * between is the gap from the pin to the child, where they do not touch: beside the pin it is as tall
+ * as the pin, under or over it as wide. Null where the child lies against the pin or over it.
+ */
+function between(pin: Box, child: Box): Box | null {
+  const pinRight = pin.left + pin.width
+  const pinBottom = pin.top + pin.height
+  if (child.left > pinRight) return { left: pinRight, top: pin.top, width: child.left - pinRight, height: pin.height }
+  if (child.left + child.width < pin.left) return { left: child.left + child.width, top: pin.top, width: pin.left - child.left - child.width, height: pin.height }
+  if (child.top > pinBottom) return { left: pin.left, top: pinBottom, width: pin.width, height: child.top - pinBottom }
+  if (child.top + child.height < pin.top) return { left: pin.left, top: child.top + child.height, width: pin.width, height: pin.top - child.top - child.height }
+  return null
+}
+
 /** The toolbar's band at the bottom of the stage: 28px under it, its 44px, and 8px of air. */
 const TOOLBAR = 80
 
-export default function PinLayer({ frame, tracked, holdOutOfView, children }: {
+export default function PinLayer({ frame, tracked, holdOutOfView, reach, children }: {
   frame: RefObject<HTMLIFrameElement | null>
   tracked: Tracked | null
   /** Keep the child at the frame's edge when its pin is out of view; otherwise render nothing then. */
   holdOutOfView: boolean
+  /** Told when the pointer comes onto the gap between the pin and the child, and when it leaves it. */
+  reach?: { onPointerEnter: () => void; onPointerLeave: () => void }
   children: (at: { side: Side; settling: boolean }) => ReactNode
 }): ReactNode {
   const root = useRef<HTMLDivElement>(null)
@@ -79,7 +144,9 @@ export default function PinLayer({ frame, tracked, holdOutOfView, children }: {
     }
   }, [shown, frame])
 
-  const at = shown && measured ? place(tracked!.inView ? rect : holdAtEdge(rect, measured.frame), measured.frame, measured.stage, measured.size) : null
+  const pin = shown && measured ? (tracked!.inView ? rect : holdAtEdge(rect, measured.frame)) : null
+  const at = pin && measured ? place(pin, measured.frame, measured.stage, measured.size) : null
+  const gap = reach && pin && measured && at ? between({ ...pin, left: measured.frame.left + pin.left, top: measured.frame.top + pin.top }, { left: at.left, top: at.top, ...measured.size }) : null
   const left = at?.left
   const top = at?.top
   useLayoutEffect(() => {
@@ -102,6 +169,23 @@ export default function PinLayer({ frame, tracked, holdOutOfView, children }: {
   }, [left, top])
   useEffect(() => () => clearTimeout(timer.current), [])
 
+  const placed = at !== null
+  const id = tracked?.id
+  useLayoutEffect(() => {
+    const el = box.current
+    if (placed && el && moves(el)) el.animate([SMALL, FULL], { duration: COME, easing: 'cubic-bezier(.2,.8,.2,1)' })
+  }, [placed, id])
+  useLayoutEffect(() => {
+    if (!shown) return
+    const el = box.current
+    const layer = root.current
+    const host = layer?.parentElement
+    return () => {
+      // Gone before it was ever placed, or with the stage itself: there is nothing to draw.
+      if (el && layer && host?.isConnected && el.style.opacity !== '0' && moves(el)) leave(el, layer, host)
+    }
+  }, [shown])
+
   if (!shown) return null
   return (
     <div ref={root} data-pin-layer="" className="absolute inset-0" style={{ '--stage-h': measured ? `${measured.stage.height + TOOLBAR}px` : undefined } as CSSProperties}>
@@ -112,10 +196,11 @@ export default function PinLayer({ frame, tracked, holdOutOfView, children }: {
         className="pointer-events-auto absolute w-max"
         // Until it is measured it is laid out, to be measured, and not seen. Not hidden: what it holds
         // may take the focus as it mounts, and a hidden element cannot.
-        style={at ? { left: at.left, top: at.top } : { left: 0, top: 0, opacity: 0, pointerEvents: 'none' }}
+        style={at ? { left: at.left, top: at.top, transformOrigin: CORNER[at.side] } : { left: 0, top: 0, opacity: 0, pointerEvents: 'none' }}
       >
         {children({ side: at?.side ?? 'below-right', settling })}
       </div>
+      {gap && <div data-pin-bridge="" aria-hidden="true" className="pointer-events-auto absolute" style={gap} onPointerEnter={reach!.onPointerEnter} onPointerLeave={reach!.onPointerLeave} />}
     </div>
   )
 }

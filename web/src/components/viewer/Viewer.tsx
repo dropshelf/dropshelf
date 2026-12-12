@@ -412,7 +412,7 @@ export default function Viewer({ slug, order, page, me, instance }: { slug: stri
                         {({ settling }) => <PinBox slug={slug} draft={draft} spot={comments.spot!} settling={settling} onCancel={comments.clearSpot} onPosted={comments.posted} />}
                       </PinLayer>
                     ) : cardComment ? (
-                      <PinLayer frame={frame} tracked={cardTracked} holdOutOfView={cardText}>
+                      <PinLayer frame={frame} tracked={cardTracked} holdOutOfView={cardText} reach={card.cardProps}>
                         {({ settling }) => (
                           <PinCard
                             key={cardComment.id}

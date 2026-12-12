@@ -1,10 +1,17 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FocusEvent } from 'react'
 import type { PinBridge } from './usePinBridge'
 
-/** How long the pointer rests on a pin before its card opens. */
-export const OPEN_AFTER = 80
-/** How long the pointer has to cross from the pin to its card before the card closes. */
-export const CROSS_WITHIN = 250
+/**
+ * How long the pointer rests on a pin before its card opens: no time. With any wait the card felt late,
+ * since the page still has to say where the pin is and the card fades in. A pointer that only passes
+ * over a pin leaves a card that closes by itself a moment later.
+ */
+export const OPEN_AFTER = 0
+/**
+ * How long a card stays once the pointer is on neither its pin nor the card: 50 ms, so a pointer that
+ * leaves the pin by a corner still reaches the card. The gap between the two counts as the card.
+ */
+export const CROSS_WITHIN = 50
 
 /** How long a marker's report of the focus it was handed back is waited for. */
 const HANDED_BACK = 1000
@@ -24,13 +31,13 @@ export type PinCardApi = {
 type Card = { id: string; held: boolean; focusReply: number }
 
 /**
- * usePinCard decides which pin's comment is shown beside it. A card opens when the pointer has rested
- * on a pin for 80 ms, or its marker has the keyboard's focus that long, and at once on a click or a
- * tap, which also holds it open. One card at a time.
+ * usePinCard decides which pin's comment is shown beside it. A card opens as soon as the pointer
+ * is on a pin or its marker has the keyboard's focus, and on a click or a tap, which also holds it
+ * open. One card at a time.
  *
  * A card that is not held stays while the pointer is on its pin or on the card, while the focus is
- * in the card, and, once the reader has been in it, while its reply holds text; the pointer has
- * 250 ms to cross from the pin to the card. A reply left earlier does not keep a card the pointer
+ * in the card, and, once the reader has been in it, while its reply holds text; off both, it
+ * closes 50 ms later. A reply left earlier does not keep a card the pointer
  * only opened in passing. A held card stays until it is closed, a press lands anywhere else, on the
  * website or on the dashboard, or another pin is clicked; a press does not close a card whose reply
  * holds text. A card
@@ -82,7 +89,7 @@ export function usePinCard({ enabled, hovered, hasText, onPage, onClicked, onPre
     used.current = false
     setCard(null)
   }, [])
-  // Closes in 250 ms unless something holds the card by then.
+  // Closes in a moment unless something holds the card.
   const closeSoon = useCallback(() => {
     clearTimeout(closeTimer.current)
     closeTimer.current = setTimeout(() => {

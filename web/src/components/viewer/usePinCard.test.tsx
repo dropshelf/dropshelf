@@ -43,59 +43,51 @@ function card(start: Partial<Props> = {}) {
 }
 const blurTo = (to: Node | null, from: HTMLElement) => ({ relatedTarget: to, currentTarget: from }) as unknown as FocusEvent
 
-test('the waits are 80 ms to open and 250 ms to cross', () => {
-  expect(OPEN_AFTER).toBe(80)
-  expect(CROSS_WITHIN).toBe(250)
+test('there is no wait to open, and 50 ms to close', () => {
+  expect(OPEN_AFTER).toBe(0)
+  expect(CROSS_WITHIN).toBe(50)
 })
 
-test('opens after 80 ms on a pin and not before', () => {
+test('opens as soon as the pointer is on a pin', () => {
   const c = card()
   c.hover('C1')
-  c.wait(79)
-  expect(c.id).toBeNull()
-  c.wait(1)
+  c.wait(0)
   expect(c.id).toBe('C1')
   expect(c.api.held).toBe(false)
   expect(c.api.focusReply).toBe(0)
 })
 
-test('a pointer that leaves within 80 ms opens nothing', () => {
+test('a pointer that only passed over a pin leaves a card that closes 50 ms later', () => {
   const c = card()
   c.hover('C1')
-  c.wait(60)
+  c.wait(0)
   c.hover(null)
-  c.wait(500)
-  expect(c.id).toBeNull()
-})
-
-test('survives the pointer leaving the pin for under 250 ms when it enters the card', () => {
-  const c = card()
-  c.hover('C1')
-  c.wait(150)
-  c.hover(null)
-  c.wait(249)
-  act(() => c.api.cardProps.onPointerEnter())
-  c.wait(1000)
-  expect(c.id).toBe('C1')
-})
-
-test('closes 250 ms after the pointer leaves both', () => {
-  const c = card()
-  c.hover('C1')
-  c.wait(150)
-  c.hover(null)
-  c.wait(249)
+  c.wait(49)
   expect(c.id).toBe('C1')
   c.wait(1)
   expect(c.id).toBeNull()
-  // And after leaving the card, when the pin is no longer hovered.
+})
+
+test('survives the pointer leaving the pin for the card within 50 ms', () => {
+  const c = card()
   c.hover('C1')
-  c.wait(150)
+  c.wait(0)
   c.hover(null)
+  c.wait(49)
   act(() => c.api.cardProps.onPointerEnter())
   c.wait(1000)
+  expect(c.id).toBe('C1')
+})
+
+test('closes 50 ms after the pointer has left both', () => {
+  const c = card()
+  c.hover('C1')
+  c.wait(0)
+  act(() => c.api.cardProps.onPointerEnter())
+  c.hover(null)
+  c.wait(1000)
   act(() => c.api.cardProps.onPointerLeave())
-  c.wait(249)
+  c.wait(49)
   expect(c.id).toBe('C1')
   c.wait(1)
   expect(c.id).toBeNull()

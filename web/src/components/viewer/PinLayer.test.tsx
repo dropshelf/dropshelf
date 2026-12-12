@@ -22,17 +22,24 @@ afterEach(() => {
   vi.useRealTimers()
 })
 
-function Harness({ tracked, hold = false, noFrame = false }: { tracked: Tracked | null; hold?: boolean; noFrame?: boolean }) {
+type Reach = { onPointerEnter: () => void; onPointerLeave: () => void }
+function Harness({ tracked, hold = false, noFrame = false, card = false, reach }: { tracked: Tracked | null; hold?: boolean; noFrame?: boolean; card?: boolean; reach?: Reach }) {
   const frame = useRef<HTMLIFrameElement>(null)
   return (
     <div data-testid="scroller">
       {!noFrame && <iframe ref={frame} title="page" />}
-      <PinLayer frame={frame} tracked={tracked} holdOutOfView={hold}>
-        {(at) => (
-          <p data-testid="child" data-settling={String(at.settling)}>
-            {at.side}
-          </p>
-        )}
+      <PinLayer frame={frame} tracked={tracked} holdOutOfView={hold} reach={reach}>
+        {(at) =>
+          card ? (
+            <div data-testid="child" data-pin-card="" id="card">
+              <textarea defaultValue="half a reply" />
+            </div>
+          ) : (
+            <p data-testid="child" data-settling={String(at.settling)}>
+              {at.side}
+            </p>
+          )
+        }
       </PinLayer>
     </div>
   )
@@ -174,4 +181,132 @@ test('the child ends above the band the toolbar floats in', () => {
   render(<Harness tracked={at(400, 470)} />)
   const top = parseFloat(where().top!)
   expect(top + 200).toBeLessThanOrEqual(700 - 80)
+})
+
+// jsdom has no element.animate: the layer moves nothing without one, so these tests give it one.
+type Motion = { onfinish: (() => void) | null }
+function withAnimate() {
+  const made: Motion[] = []
+  const animate = vi.fn(function (this: HTMLElement, _frames: Keyframe[], _how: KeyframeAnimationOptions) {
+    const m: Motion = { onfinish: null }
+    made.push(m)
+    return m as unknown as Animation
+  })
+  Object.defineProperty(HTMLElement.prototype, 'animate', { configurable: true, writable: true, value: animate })
+  return { animate, made }
+}
+afterEach(() => {
+  delete (HTMLElement.prototype as { animate?: unknown }).animate
+  vi.unstubAllGlobals()
+})
+
+test('the child grows out of the corner by its pin as it appears, and again at another pin', () => {
+  const { animate } = withAnimate()
+  const r = render(<Harness tracked={at(100, 100)} />)
+  expect(animate).toHaveBeenCalledTimes(1)
+  const [frames, how] = animate.mock.calls[0]
+  expect(frames[0]).toEqual({ opacity: 0, transform: 'scale(.96)' })
+  expect(frames[1]).toEqual({ opacity: 1, transform: 'none' })
+  expect(how.duration).toBe(100)
+  expect(animate.mock.contexts[0]).toBe(screen.getByTestId('child').parentElement)
+  // Beside the pin on its right, so it grows from its own top left.
+  expect(screen.getByTestId('child').parentElement!.style.transformOrigin).toBe('left top')
+  // Following its pin is not appearing.
+  r.rerender(<Harness tracked={at(120, 140)} />)
+  expect(animate).toHaveBeenCalledTimes(1)
+  r.rerender(<Harness tracked={{ ...at(300, 200), id: 'C2' }} />)
+  expect(animate).toHaveBeenCalledTimes(2)
+})
+
+test('a child on the left of its pin grows from its top right', () => {
+  withAnimate()
+  render(<Harness tracked={at(900, 100)} />)
+  expect(where().side).toBe('below-left')
+  expect(screen.getByTestId('child').parentElement!.style.transformOrigin).toBe('right top')
+})
+
+test('as it goes, a copy of the child shrinks back and is then removed; the copy takes no press, focus or name', () => {
+  vi.useFakeTimers()
+  const { animate, made } = withAnimate()
+  const r = render(<Harness tracked={at(100, 100)} card />)
+  r.rerender(<Harness tracked={null} card />)
+  expect(r.container.querySelector('[data-pin-layer]')).toBeNull()
+  const ghost = r.container.querySelector<HTMLElement>('[data-pin-ghost]')!
+  expect(ghost).not.toBeNull()
+  expect(ghost.inert).toBe(true)
+  expect(ghost).toHaveAttribute('aria-hidden', 'true')
+  expect(ghost).toHaveClass('pointer-events-none')
+  // Nothing that looks for the card, or for anything in it by id, finds the copy.
+  expect(r.container.querySelector('[data-pin-card]')).toBeNull()
+  expect(ghost.querySelector('[id]')).toBeNull()
+  const copy = ghost.firstElementChild as HTMLElement
+  expect(copy.style.left).toBe('150px')
+  expect(copy.style.top).toBe('116px')
+  expect(copy).not.toHaveClass('pointer-events-auto')
+  expect(copy.querySelector('textarea')!.value).toBe('half a reply')
+  const [frames, how] = animate.mock.calls[1]
+  expect(frames[1]).toEqual({ opacity: 0, transform: 'scale(.96)' })
+  expect(how.duration).toBe(100)
+  act(() => made[1].onfinish?.())
+  expect(r.container.querySelector('[data-pin-ghost]')).toBeNull()
+})
+
+test('a copy whose animation never ends is removed all the same', () => {
+  vi.useFakeTimers()
+  withAnimate()
+  const r = render(<Harness tracked={at(100, 100)} card />)
+  r.rerender(<Harness tracked={null} card />)
+  expect(r.container.querySelector('[data-pin-ghost]')).not.toBeNull()
+  act(() => void vi.advanceTimersByTime(400))
+  expect(r.container.querySelector('[data-pin-ghost]')).toBeNull()
+})
+
+test('with reduced motion the child only appears and goes', () => {
+  vi.stubGlobal('matchMedia', (q: string) => ({ matches: q.includes('reduce'), addEventListener() {}, removeEventListener() {} }))
+  const { animate } = withAnimate()
+  const r = render(<Harness tracked={at(100, 100)} />)
+  r.rerender(<Harness tracked={null} />)
+  expect(animate).not.toHaveBeenCalled()
+  expect(r.container.querySelector('[data-pin-ghost]')).toBeNull()
+})
+
+test('without element.animate the child only appears and goes', () => {
+  const r = render(<Harness tracked={at(100, 100)} />)
+  expect(where().left).toBe('150px')
+  r.rerender(<Harness tracked={null} />)
+  expect(r.container.querySelector('[data-pin-ghost]')).toBeNull()
+})
+
+const bridge = (c: HTMLElement) => c.querySelector<HTMLElement>('[data-pin-bridge]')
+const strip = (el: HTMLElement) => ({ left: el.style.left, top: el.style.top, width: el.style.width, height: el.style.height })
+
+test('the gap between the pin and the child is covered, as tall as the pin, so the pointer is never between them', () => {
+  const reach = { onPointerEnter: vi.fn(), onPointerLeave: vi.fn() }
+  const r = render(<Harness tracked={at(100, 100)} reach={reach} />)
+  const el = bridge(r.container)!
+  // The pin ends at 142 and the child starts at 150.
+  expect(strip(el)).toEqual({ left: '142px', top: '116px', width: '8px', height: '26px' })
+  expect(el).toHaveClass('pointer-events-auto')
+  expect(el).toHaveAttribute('aria-hidden', 'true')
+  fireEvent.pointerEnter(el)
+  expect(reach.onPointerEnter).toHaveBeenCalledTimes(1)
+  fireEvent.pointerLeave(el)
+  expect(reach.onPointerLeave).toHaveBeenCalledTimes(1)
+})
+
+test('with the child on the left of the pin, the cover is on the left of the pin', () => {
+  const r = render(<Harness tracked={at(900, 100)} reach={{ onPointerEnter: vi.fn(), onPointerLeave: vi.fn() }} />)
+  expect(where().side).toBe('below-left')
+  expect(strip(bridge(r.container)!)).toEqual({ left: '908px', top: '116px', width: '8px', height: '26px' })
+})
+
+test('a child nobody reaches by hovering has no cover over the gap', () => {
+  const r = render(<Harness tracked={at(100, 100)} />)
+  expect(bridge(r.container)).toBeNull()
+})
+
+test('the cover is not part of the copy that is drawn as the child goes', () => {
+  const r = render(<Harness tracked={at(100, 100)} card reach={{ onPointerEnter: vi.fn(), onPointerLeave: vi.fn() }} />)
+  r.rerender(<Harness tracked={null} card />)
+  expect(bridge(r.container)).toBeNull()
 })
