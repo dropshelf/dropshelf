@@ -1,3 +1,4 @@
+import { ArrowUp, X } from 'lucide-react'
 import { useId, useLayoutEffect, useRef, type FormEvent, type ReactNode } from 'react'
 import type { Anchor } from '../../api/types'
 import { detailOf } from '../../api/client'
@@ -5,11 +6,13 @@ import ChangeRequestToggle from '../drop/ChangeRequestToggle'
 import { useCommentFields } from '../drop/CommentFields'
 import type { CommentDraft } from '../drop/useCommentDraft'
 import Button from '../ui/Button'
+import Tooltip from '../ui/Tooltip'
 
 /**
  * PinBox is the comment box beside a spot picked on the page. It writes the same draft as the
  * panel's box, so what is typed in one is in the other: the text with its @ list, and the change
- * request toggle. It has no pin icon, since the spot is already chosen.
+ * request toggle. It has no pin icon, since the spot is already chosen. Send and Cancel are icon
+ * buttons, the arrow the panel's box posts with and a cross.
  *
  * Send posts the draft with the spot; when the post lands the draft is cleared and onPosted hears
  * which spot it was. A post that fails leaves the box, the text and the reason. Cancel drops the spot
@@ -90,12 +93,16 @@ export default function PinBox({ slug, draft, spot, settling, onCancel, onPosted
         <div className="flex items-center gap-1.5 px-1.5 pt-1.5 pb-1.5 shadow-[inset_0_1px_0_var(--line)]">
           <ChangeRequestToggle pressed={draft.changeRequest} onToggle={() => draft.setChangeRequest(!draft.changeRequest)} />
           <span className="flex-1" />
-          <Button type="button" variant="ghost" size="sm" onClick={onCancel}>
-            Cancel
-          </Button>
-          <Button type="submit" size="sm" disabled={!canSend} aria-disabled={settling || undefined}>
-            Send
-          </Button>
+          <Tooltip label="Cancel">
+            <Button type="button" variant="ghost" size="icon-sm" aria-label="Cancel" onClick={onCancel}>
+              <X aria-hidden="true" />
+            </Button>
+          </Tooltip>
+          <Tooltip label="Send">
+            <Button type="submit" size="icon-sm" aria-label="Send" disabled={!canSend} aria-disabled={settling || undefined} className="rounded-full shadow-none [&_svg]:size-[15px]">
+              <ArrowUp aria-hidden="true" />
+            </Button>
+          </Tooltip>
         </div>
         {tooLong && <p role="alert" className="px-3 pb-2 text-label text-danger">Too long, at most {max} bytes</p>}
         {add.isError && <p role="alert" className="px-3 pb-2 text-label text-danger">{detailOf(add.error)}</p>}

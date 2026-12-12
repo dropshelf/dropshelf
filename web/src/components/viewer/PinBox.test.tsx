@@ -170,3 +170,15 @@ test('while the draft is being sent from another box, Send waits', async () => {
   act(() => draft().setSending(false))
   expect(send).toBeEnabled()
 })
+
+test('Send and Cancel are the icon buttons the panel has: an arrow and a cross, named for a screen reader, with no words', () => {
+  const { dialog, send } = mount()
+  const cancel = within(dialog).getByRole('button', { name: 'Cancel' })
+  for (const b of [send, cancel]) {
+    expect(b).toHaveTextContent('')
+    expect(b.querySelector('svg')).toHaveAttribute('aria-hidden', 'true')
+  }
+  expect(send).toHaveClass('rounded-full')
+  expect(send.querySelector('svg')).toHaveClass('lucide-arrow-up')
+  expect(cancel.querySelector('svg')).toHaveClass('lucide-x')
+})
