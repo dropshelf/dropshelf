@@ -414,6 +414,7 @@ func Build(ctx context.Context, cfg *config.Config, log *slog.Logger) (*App, err
 		Defaults: limits.Defaults{MaxAssetSize: int64(cfg.Platform.Assets.MaxFileBytes), MaxAssetBytes: int64(cfg.Platform.Assets.MaxBytesPerDrop),
 			MaxDocBytes: int64(cfg.Platform.DB.MaxBytesPerDrop)},
 		UploadTimeout: cfg.Server.Timeouts.Upload.D(), SpoolDir: cfg.Server.SpoolDir,
+		CommentsEnabled: cfg.Platform.Comments.Enabled, CommentWritesPerMinutePerMember: cfg.Platform.Comments.WritesPerMinutePerMember,
 	}, st, now, log.With("component", "platform"))
 	plat.Metrics = metrics
 
@@ -521,7 +522,7 @@ func Build(ctx context.Context, cfg *config.Config, log *slog.Logger) (*App, err
 		// A version that starts or stops serving runs the serving hooks: its queries are re-checked.
 		svc.OnServingChange, rp.OnServingChange = adminSvc.ServingChanged, adminSvc.ServingChanged
 	}
-	apiHandler := api.New(api.Deps{
+	apiDeps := api.Deps{
 		Store:                 st,
 		Deploys:               svc,
 		Auth:                  authn.control,
@@ -551,7 +552,14 @@ func Build(ctx context.Context, cfg *config.Config, log *slog.Logger) (*App, err
 		Settings: settings,
 		Draining: draining,
 		Instance: instance,
-	})
+	}
+	apiHandler := api.New(apiDeps)
+	if cfg.Platform.Comments.Enabled {
+		// The comments widget on a drop's own address calls the same comment handlers the dashboard does.
+		ops := api.NewCommentHandlers(apiDeps)
+		plat.Comments = &serve.CommentOps{List: ops.List, Add: ops.Add, Edit: ops.Edit, Delete: ops.Delete,
+			Resolve: ops.Resolve, Reopen: ops.Reopen, React: ops.React, Unreact: ops.Unreact}
+	}
 
 	// The discovery document is built once, from the same base URL the cookie codec's scheme is read
 	// from, so what it tells a client to send is what this server sets.

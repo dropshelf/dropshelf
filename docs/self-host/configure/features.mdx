@@ -1,11 +1,11 @@
 ---
 title: Turn on optional features
-description: Turn on drop data with live sync, uploaded assets and connectors to company databases on a dropshelf instance.
+description: Turn on drop data with live sync, uploaded assets, comments on a drop's own address and connectors to company databases on a dropshelf instance.
 ---
 
-A dropshelf instance serves drops from the start. Three features add more, and each stays off until
-you turn it on: drop data with live sync, uploaded assets and connectors. This page is for the
-operator who turns them on and gives each what it needs.
+A dropshelf instance serves drops from the start. Four features add more, and each stays off until
+you turn it on: drop data with live sync, uploaded assets, comments on a drop's own address and
+connectors. This page is for the operator who turns them on and gives each what it needs.
 
 The blocks under `platform:` and `connectors:` go in the server's configuration file. On a Helm
 install, put them under `config:` in your values file. The example values file `all-features.yaml`
@@ -88,6 +88,34 @@ resources:
 
 `server.timeouts.upload` bounds how long each upload's body may take, `15m` by default. It must be
 positive while assets are on.
+
+## Comments on a drop's own address
+
+With `platform.comments` on, every HTML page of a drop carries a **Comments** button when a visitor
+opens it directly in a browser tab, for example from a link in a chat. The button opens the drop's
+comments, replies and change requests in place, so a reviewer does not have to go to the dashboard.
+It reads and writes the same comments as the dashboard, under the same visibility and moderation
+rules, so nothing is stored twice.
+
+To turn it on, set:
+
+```yaml
+platform:
+  comments:
+    enabled: true
+    writesPerMinutePerMember: 30
+```
+
+- `writesPerMinutePerMember` counts one member's posts, edits, deletes, resolutions and reactions
+  together, on one replica. Reading is not counted.
+
+The switch changes no drop. It adds one script tag to each HTML page served as a top-level document,
+and the pages of a drop stay byte for byte as published. A page the dashboard shows in its viewer, a
+version's preview, the drop's own 404 page and every file that is not HTML are left as they are. A
+browser that does not send the `Sec-Fetch-Dest` header does not get the button.
+
+A page's own `Content-Security-Policy` meta tag can block the script. The widget draws inside a
+closed shadow root, so a page's styles and scripts do not reach it.
 
 ## Connectors
 

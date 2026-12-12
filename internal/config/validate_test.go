@@ -727,6 +727,16 @@ func TestFilesDefaultsAndValidation(t *testing.T) {
 	require.ErrorContains(t, Validate(c), "server.timeouts.upload must be positive when platform.assets.enabled is true")
 }
 
+func TestCommentsWidgetIsOffByDefaultAndItsRateMustBePositive(t *testing.T) {
+	d := Default()
+	require.False(t, d.Platform.Comments.Enabled)
+	require.Equal(t, 30, d.Platform.Comments.WritesPerMinutePerMember)
+	require.Equal(t, "DROPSHELF_PLATFORM_COMMENTS_ENABLED", EnvName("platform", "comments", "enabled"))
+	c := valid()
+	c.Platform.Comments.WritesPerMinutePerMember = 0
+	require.ErrorContains(t, Validate(c), "platform.comments.writesPerMinutePerMember must be at least 1")
+}
+
 func TestPlatformDBImportCapMustBePositive(t *testing.T) {
 	c := Default()
 	c.Platform.DB.MaxImportBytes = 0

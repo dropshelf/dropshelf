@@ -227,6 +227,12 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.servePinsScript(w, r)
 		return
 	}
+	// The comments widget's script is the same: a page that carries it already has a credential, and
+	// the routes it calls check it.
+	if r.URL.Path == CommentsScriptPath {
+		h.serveCommentsScript(w, r)
+		return
+	}
 	// The fonts the drop host's own pages are drawn in: no credential either, since the sign-in page
 	// asks for them too.
 	if strings.HasPrefix(r.URL.Path, FontsPrefix) {
@@ -448,6 +454,10 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if isHTML(res.Entry.ContentType) {
 		hdr.Add("Vary", "Sec-Fetch-Dest")
 		if wantsPins(r, previewing, h.cfg.DashboardURL) && h.servePinned(w, r, key, res.Entry, etag) {
+			return
+		}
+		// A page opened as a top-level document may carry the comments widget instead.
+		if h.wantsComments(r, previewing) && h.serveInjected(w, r, key, res.Entry, etag, "-c"+commentsVersion, func(page []byte) []byte { return injectTag(page, commentsTag) }) {
 			return
 		}
 	}
