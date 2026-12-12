@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from 'react'
 import { detailOf } from '../../api/client'
-import { useAddComment, useComments, useInstance, useMarkNotificationsRead, useUnreadComments } from '../../api/queries'
+import { useAddComment, useMarkNotificationsRead, useUnreadComments } from '../../api/queries'
 import type { Anchor, Comment, Drop, User } from '../../api/types'
 import { byteLength, titleCountName } from '../../lib/format'
 import { ArrowUp, MessageCircle, X } from 'lucide-react'
@@ -12,21 +12,11 @@ import ChangeRequestToggle from './ChangeRequestToggle'
 import CommentCard from './CommentCard'
 import { useMentions } from './useMentions'
 import TitleCount from '../ui/TitleCount'
-import type { Located, PinSpec } from '../viewer/usePinBridge'
+import type { Thread, ThreadPins } from './useThread'
+import type { CommentDraft } from './useCommentDraft'
+import { useCommentFields } from './CommentFields'
 
-/**
- * ThreadPins is what the thread needs from the frame, given only while the viewer can show pins: the
- * frame's page, what the pin script found, and the ways to draw, focus and reach a pin.
- */
-export type ThreadPins = {
-  path: string | null
-  located: Map<string, Located>
-  setPins: (pins: PinSpec[]) => void
-  focus: (id: string) => void
-  moveTo: (path: string) => void
-  /** unreachable are pages a chip moved the frame to that never answered, gone since the pin was made. */
-  unreachable: ReadonlySet<string>
-}
+export type { ThreadPins }
 
 /**
  * BoxPin is the comment box's pin icon and the spot it attached (design 2026-10-24 section 16): off,
@@ -75,22 +65,27 @@ const reducedMotion = () => typeof window !== 'undefined' && !!window.matchMedia
  *
  * The change-request icon beside it makes the comment a change request (section 15), off again after each post.
  *
- * pins draws this thread's pins on the website (sections 3.3 and 3.4): those made on the frame's page,
- * unresolved ones always and resolved ones while they are open. While pins are shown, the thread reads
- * all its pages, so a pinned comment past the first page is drawn too. A pin chip on another
- * page moves the frame there first and focuses the pin once the page has answered. A pin the page no
- * longer has says so under its comment; one hidden at this width shows neither the line nor a pin.
+ * thread is the drop's comments and their pins on the website (useThread), held by whoever mounts
+ * this: the viewer keeps it above the panel, so pins stay drawn while the panel is closed. This
+ * component tells it which resolved comments are open, whose pins are drawn too, and stops saying so
+ * when it goes.
  */
-export default function Comments({ drop, me, focusBox = false, highlight, highlightKey, aboveList, boxPin, pins, heading = true }: {
+export default function Comments({ drop, me, thread, draft, ring, onHover, focusBox = false, highlight, highlightKey, aboveList, boxPin, heading = true }: {
   drop: Drop
   me: User
+  thread: Thread
+  /** The comment being written and the replies left unfinished, held above so another box can share them. */
+  draft: CommentDraft
+  /** The comment whose pin was clicked on the page: marked and scrolled to, without taking the focus. */
+  ring?: { id: string; key: number }
+  /** Hears the pointer or the focus coming onto a comment and leaving it, the thread going away included. */
+  onHover?: (id: string, on: boolean) => void
   focusBox?: boolean
   highlight?: string
   /** highlightKey changes each time highlight is asked for, so the same comment can be brought back into view. */
   highlightKey?: string
   aboveList?: ReactNode
   boxPin?: BoxPin
-  pins?: ThreadPins
   /** heading shows the "Comments | N" heading; false keeps it for screen readers only, where a tab already says it. */
   heading?: boolean
 }) {
@@ -101,8 +96,10 @@ export default function Comments({ drop, me, focusBox = false, highlight, highli
   useEffect(() => {
     if (focusBox || attachedKey) box.current?.focus()
   }, [focusBox, attachedKey])
-  const comments = useComments(drop.slug)
-  const instance = useInstance()
+  const comments = thread.query
+  const { items, pinOf, setOpen: openChanged, clearOpen } = thread
+  // Resolved comments are open only here: when the thread is no longer listed, none is.
+  useEffect(() => clearOpen, [clearOpen])
   // Showing the thread reads it: the reader's unread comment lines on this drop are marked read, which
   // takes the purple dot off its comment count and the lines off the bell's unread number. Each id is
   // sent once, however often the list refreshes.
@@ -119,91 +116,20 @@ export default function Comments({ drop, me, focusBox = false, highlight, highli
     // markRead is a new object each render; the ids are what change.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [markKey])
-  const add = useAddComment(drop.slug)
-  const [body, setBody] = useState('')
-  const mentions = useMentions(drop.slug, box, body, setBody)
-  const [changeRequest, setChangeRequest] = useState(false)
+  const { body, setBody, changeRequest, setChangeRequest } = draft
+  const { add, mentions, max, tooLong, canSend, send } = useCommentFields(drop.slug, draft, box)
   const [focused, setFocused] = useState(false)
-  // Replies typed and left by clicking away, by the comment they answer, so Reply brings them back.
-  const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({})
-  const clearBox = () => {
-    setBody('')
-    setChangeRequest(false)
-  }
   // The one open reply box, by the comment it answers.
   const [replyTo, setReplyTo] = useState<string | null>(null)
-  // The server's order: open threads newest activity first, then resolved change requests, across
-  // every page. The same split is kept here so a change request resolved just now moves down at once,
-  // before the list is fetched again; on the server's own order it changes nothing.
-  const items = useMemo(() => {
-    const all = comments.data?.pages.flatMap((p) => p.items) ?? []
-    const done = (c: Comment) => c.changeRequest && c.resolved !== null
-    return [...all.filter((c) => !done(c)), ...all.filter(done)]
-  }, [comments.data])
-  // Resolved comments the reader has open, whose pins are drawn grey.
-  const [open, setOpen] = useState<ReadonlySet<string>>(() => new Set())
-  const openChanged = useCallback((id: string, on: boolean) => {
-    setOpen((prev) => (prev.has(id) === on ? prev : on ? new Set([...prev, id]) : new Set([...prev].filter((x) => x !== id))))
-  }, [])
-  const withPins = pins !== undefined
-  const path = pins?.path ?? null
-  const specs = useMemo(
-    () =>
-      withPins
-        ? items
-            .filter((c) => c.anchor && c.number !== null && c.anchor.path === path && (c.resolved === null || open.has(c.id)))
-            .map((c): PinSpec => ({ id: c.id, number: c.number!, resolved: c.resolved !== null, selector: c.anchor!.selector, tag: c.anchor!.tag, text: c.anchor!.text, point: c.anchor!.point }))
-        : [],
-    [withPins, items, path, open],
-  )
-  // The specs as a value, so the frame is told again only when they change.
-  const specsKey = JSON.stringify(specs)
-  const setPins = pins?.setPins
-  const focusPin = pins?.focus
-  const unreachable = pins?.unreachable
-  // A pin whose chip moved the frame, focused once its page's pins are drawn. It survives the frame
-  // being between pages (no pins while it loads) and is forgotten when the frame ends up anywhere but
-  // the page it left or the page it was sent to, or when that page never answered.
-  const pending = useRef<{ id: string; from: string | null; to: string } | null>(null)
-  useEffect(() => {
-    if (!setPins) return
-    const list = JSON.parse(specsKey) as PinSpec[]
-    setPins(list)
-    const p = pending.current
-    if (p && ((path !== p.from && path !== p.to) || unreachable?.has(p.to))) pending.current = null
-    else if (p && path === p.to && list.some((s) => s.id === p.id)) {
-      pending.current = null
-      focusPin?.(p.id)
-    }
-  }, [specsKey, path, setPins, focusPin, unreachable])
-  const pinOf = (c: Comment) => {
-    if (c.number === null || !c.anchor) return undefined
-    if (!pins) return { number: c.number, gone: false }
-    const target = c.anchor.path
-    const seen = target === pins.path ? pins.located.get(c.id) : undefined
-    const gone = seen?.found === false || pins.unreachable.has(target)
-    const hidden = seen?.found === true && !seen.visible
-    const onShow = () => {
-      if (target === pins.path) pins.focus(c.id)
-      else {
-        pending.current = { id: c.id, from: pins.path, to: target }
-        pins.moveTo(target)
-      }
-    }
-    return { number: c.number, gone, onShow: gone || hidden ? undefined : onShow }
-  }
   // A comment a notification opened may be on a later page: read on until it is found or the thread
   // ends, and say so when it is no longer there.
   const found = highlight === undefined || items.some((c) => c.id === highlight)
   const { hasNextPage, isFetchingNextPage, fetchNextPage, isSuccess } = comments
   useEffect(() => {
-    if ((!found || withPins) && isSuccess && hasNextPage && !isFetchingNextPage) void fetchNextPage()
-  }, [found, withPins, isSuccess, hasNextPage, isFetchingNextPage, fetchNextPage])
+    if (!found && isSuccess && hasNextPage && !isFetchingNextPage) void fetchNextPage()
+  }, [found, isSuccess, hasNextPage, isFetchingNextPage, fetchNextPage])
   const gone = !found && isSuccess && !hasNextPage
 
-  const max = instance.data?.social.maxCommentBytes
-  // Trimmed before it is counted, because the server trims before it counts.
-  const text = body.trim()
   // Open while it has focus or holds anything to post: words, a change request, a spot or a pick under way.
   const expanded = focused || body !== '' || changeRequest || !!boxPin?.attachment || boxPin?.state === 'picking'
   // Opening on focus grows the box downwards, which can push its tools out of the panel's view; once it
@@ -217,22 +143,11 @@ export default function Comments({ drop, me, focusBox = false, highlight, highli
     const t = setTimeout(() => frame.current?.scrollIntoView?.({ block: 'nearest', behavior: reducedMotion() ? 'auto' : 'smooth' }), 210)
     return () => clearTimeout(t)
   }, [expanded, focused])
-  const tooLong = max !== undefined && byteLength(text) > max
 
   function submit(e: FormEvent) {
     e.preventDefault()
-    if (text === '' || tooLong) return
-    const anchor = boxPin?.attachment?.anchor
-    add.mutate(
-      { body: text, changeRequest, anchor, mentions: mentions.ids(text) },
-      {
-        onSuccess: () => {
-          clearBox()
-          mentions.reset()
-          if (anchor) boxPin?.onPosted(anchor)
-        },
-      },
-    )
+    const onPosted = boxPin?.onPosted
+    send(boxPin?.attachment?.anchor, (anchor) => anchor && onPosted?.(anchor))
   }
 
   return (
@@ -270,6 +185,8 @@ export default function Comments({ drop, me, focusBox = false, highlight, highli
             onChange={(e) => setBody(e.target.value)}
             {...mentions.textareaProps}
             onKeyDown={mentions.onKeyDown}
+            // A click opens the box even when the focus was already here and the box had not heard of it.
+            onClick={() => setFocused(true)}
             // While the @ list is up, Esc closes it and leaves the viewer open.
             data-escape-stays={mentions.open || undefined}
             rows={expanded ? 3 : 1}
@@ -331,7 +248,7 @@ export default function Comments({ drop, me, focusBox = false, highlight, highli
             )}
             {/* Post is the one element in both states, so it keeps the focus as the box opens. */}
             <Tooltip label="Post">
-              <Button type="submit" size="icon-sm" aria-label="Post" disabled={add.isPending || text === '' || tooLong} className="rounded-full shadow-none [&_svg]:size-[15px]">
+              <Button type="submit" size="icon-sm" aria-label="Post" disabled={!canSend} className="rounded-full shadow-none [&_svg]:size-[15px]">
                 <ArrowUp aria-hidden="true" />
               </Button>
             </Tooltip>
@@ -363,6 +280,8 @@ export default function Comments({ drop, me, focusBox = false, highlight, highli
             me={me}
             highlight={c.id === highlight}
             highlightKey={highlightKey}
+            ringed={ring?.id === c.id ? ring.key : undefined}
+            onHover={onHover && ((on) => onHover(c.id, on))}
             pin={pinOf(c)}
             onOpenChange={(on) => openChanged(c.id, on)}
             onReply={() => setReplyTo(c.id)}
@@ -373,10 +292,12 @@ export default function Comments({ drop, me, focusBox = false, highlight, highli
                   parent={c}
                   who={c.author.name || c.author.email}
                   max={max}
-                  draft={replyDrafts[c.id] ?? ''}
-                  onClose={(draft) => {
-                    setReplyDrafts((d) => ({ ...d, [c.id]: draft }))
-                    setReplyTo(null)
+                  draft={draft.replies[c.id] ?? ''}
+                  onChange={(typed) => draft.setReply(c.id, typed)}
+                  onClose={(left) => {
+                    draft.setReply(c.id, left)
+                    // Only its own box: a reply that lands late leaves one opened since on another comment.
+                    setReplyTo((open) => (open === c.id ? null : open))
                   }}
                 />
               ) : undefined
@@ -397,16 +318,55 @@ export default function Comments({ drop, me, focusBox = false, highlight, highli
  * ReplyBox is the box under a comment's last reply: focused when it opens, Post reply sends the
  * trimmed body with the parent's id. There is no Cancel: Esc or a click anywhere outside the box puts
  * it away, keeping what was typed, which comes back when Reply is pressed again. After a post or Esc
- * the focus goes back to the Reply button that opened it.
+ * the focus goes back to the Reply button that opened it. autoFocus false leaves the focus where it
+ * is when the box appears, for a box that is shown without being asked for.
+ *
+ * onChange hears every change, so whoever keeps reply drafts has the text even when the box goes
+ * without being closed: the panel shows another tab, or what held the box is taken away. A post that
+ * lands after that still empties the draft.
+ *
+ * The card beside a pin shows this box all the time: there Esc closes the card (onEscape), the button
+ * is Send (submitLabel), and it waits while the card has just moved (settling).
  */
-function ReplyBox({ slug, parent, who, max, draft, onClose }: { slug: string; parent: Comment; who: string; max: number | undefined; draft: string; onClose: (draft: string) => void }) {
+export function ReplyBox({ slug, parent, who, max, draft, onClose, onChange, autoFocus = true, onEscape, settling = false, submitLabel = 'Post reply', placeholder, compact = false }: {
+  slug: string
+  parent: Comment
+  who: string
+  max: number | undefined
+  draft: string
+  onClose: (draft: string) => void
+  onChange?: (text: string) => void
+  autoFocus?: boolean
+  /** Given, Esc is whoever holds the box's to answer, and the box stays as it is. */
+  onEscape?: () => void
+  /** The box has just moved: its button takes no press until it has settled. */
+  settling?: boolean
+  /** The button's name, where the box is not the thread's. */
+  submitLabel?: string
+  placeholder?: string
+  /** One line with the button at its end until it is clicked into or holds words, as the comment box is. */
+  compact?: boolean
+}) {
   const id = useId()
   const box = useRef<HTMLTextAreaElement>(null)
   const add = useAddComment(slug)
+  const [focused, setFocused] = useState(false)
   // A reply left by clicking away comes back when Reply is pressed again.
-  const [body, setBody] = useState(draft)
+  const [body, setBodyState] = useState(draft)
+  // The draft is written from here as it is typed. Changed from elsewhere, by the other box for the
+  // same comment, it is shown here too, so this box never sends older words.
+  const [seen, setSeen] = useState(draft)
+  if (draft !== seen) {
+    setSeen(draft)
+    if (draft !== body) setBodyState(draft)
+  }
+  const setBody = (v: string) => {
+    setBodyState(v)
+    onChange?.(v)
+  }
   const mentions = useMentions(slug, box, body, setBody)
   const frame = useRef<HTMLDivElement>(null)
+  const expanded = !compact || focused || body !== ''
   // The box grows with its text, a picked mention included, from one line up to eight.
   useLayoutEffect(() => {
     const el = box.current
@@ -416,8 +376,11 @@ function ReplyBox({ slug, parent, who, max, draft, onClose }: { slug: string; pa
   }, [body])
   // Focused when it opens, and brought whole into view, its Post reply included.
   useEffect(() => {
+    if (!autoFocus) return
     box.current?.focus({ preventScroll: true })
     frame.current?.scrollIntoView?.({ block: 'nearest', behavior: reducedMotion() ? 'auto' : 'smooth' })
+    // Only as it opens.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
   const text = body.trim()
   const tooLong = max !== undefined && byteLength(text) > max
@@ -454,15 +417,20 @@ function ReplyBox({ slug, parent, who, max, draft, onClose }: { slug: string; pa
   }
   function submit(e: FormEvent) {
     e.preventDefault()
-    if (text === '' || tooLong) return
-    add.mutate({ body: text, parentId: parent.id, mentions: mentions.ids(text) }, { onSuccess: () => close('') })
+    if (text === '' || tooLong || settling || add.isPending) return
+    // The promise is heard whether or not the box is still here, unlike a callback given to mutate.
+    add.mutateAsync({ body: text, parentId: parent.id, mentions: mentions.ids(text) }).then(
+      () => close(''),
+      () => {},
+    )
   }
   function onKey(e: KeyboardEvent<HTMLTextAreaElement>) {
     // The @ list takes its keys first, Esc included: it closes the list and not the reply box.
     if (mentions.onKeyDown(e)) return
     if (e.key === 'Escape') {
       e.stopPropagation()
-      close(body)
+      if (onEscape) onEscape()
+      else close(body)
     }
   }
 
@@ -476,7 +444,15 @@ function ReplyBox({ slug, parent, who, max, draft, onClose }: { slug: string; pa
           so it has no tools on the left. While it is written in, it takes the comment box's focus ring. */}
       <div
         ref={frame}
-        className="relative rounded-md bg-surface shadow-[inset_0_0_0_1px_var(--line-field)] transition-shadow duration-[120ms] focus-within:shadow-[inset_0_0_0_1px_var(--focus),0_0_0_3px_color-mix(in_srgb,var(--focus)_22%,transparent)]"
+        data-expanded={expanded}
+        onFocus={() => setFocused(true)}
+        onBlur={(e) => {
+          if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setFocused(false)
+        }}
+        className={cn(
+          'relative rounded-md bg-surface shadow-[inset_0_0_0_1px_var(--line-field)] transition-shadow duration-[120ms] focus-within:shadow-[inset_0_0_0_1px_var(--focus),0_0_0_3px_color-mix(in_srgb,var(--focus)_22%,transparent)]',
+          !expanded && 'flex items-center',
+        )}
       >
         {/* One line to start, growing with what is typed up to eight lines, then scrolling. */}
         <textarea
@@ -487,11 +463,14 @@ function ReplyBox({ slug, parent, who, max, draft, onClose }: { slug: string; pa
           {...mentions.textareaProps}
           onKeyDown={onKey}
           rows={1}
-          className="block h-9 max-h-[180px] w-full resize-none bg-transparent px-3 py-2 text-label leading-5 text-text outline-none placeholder:text-faint"
+          placeholder={placeholder}
+          // A click opens the box even when the focus was already here.
+          onClick={() => setFocused(true)}
+          className={cn('block h-9 max-h-[180px] w-full resize-none bg-transparent px-3 py-2 text-label leading-5 text-text outline-none placeholder:text-faint', !expanded && 'min-w-0 flex-1')}
         />
-        <div className="flex items-center justify-end gap-0.5 px-1.5 pt-1 pb-1.5 shadow-[inset_0_1px_0_var(--line)]">
-          <Tooltip label="Post reply">
-            <Button type="submit" size="icon-sm" aria-label="Post reply" disabled={add.isPending || text === '' || tooLong} className="rounded-full shadow-none [&_svg]:size-[15px]">
+        <div className={cn('flex items-center justify-end gap-0.5', expanded ? 'px-1.5 pt-1 pb-1.5 shadow-[inset_0_1px_0_var(--line)]' : 'shrink-0 pr-1.5')}>
+          <Tooltip label={submitLabel}>
+            <Button type="submit" size="icon-sm" aria-label={submitLabel} aria-disabled={settling || undefined} disabled={add.isPending || text === '' || tooLong} className="rounded-full shadow-none [&_svg]:size-[15px]">
               <ArrowUp aria-hidden="true" />
             </Button>
           </Tooltip>

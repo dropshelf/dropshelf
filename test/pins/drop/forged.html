@@ -7,5 +7,10 @@
 // The drop's own JavaScript pretends to be the dashboard, to itself.
 window.postMessage({ type: 'od:mode', on: true }, '*')
 window.postMessage({ type: 'od:pins', pins: [{ id: 'y', number: 2, resolved: false, selector: '#target', tag: 'p', text: '' }] }, '*')
+// And again, for a pin the dashboard really sent: to highlight it, track it and take the focus to it.
+window.forge = () => {
+  for (const type of ['od:highlight', 'od:track', 'od:refocus']) window.postMessage({ type, id: 'real' }, '*')
+}
+window.forge()
 </script>
 </body></html>

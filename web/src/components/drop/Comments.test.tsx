@@ -1,7 +1,10 @@
-import { screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, expect, test, vi } from 'vitest'
-import Comments from './Comments'
+import { useEffect, useState, type ComponentProps } from 'react'
+import { useCommentDraft, type CommentDraft } from './useCommentDraft'
+import CommentsView from './Comments'
+import { useThread, type ThreadPins } from './useThread'
 import { useDrops } from '../../api/queries'
 import { renderApp } from '../../test/render'
 import type { Comment, Drop, User } from '../../api/types'
@@ -14,6 +17,19 @@ afterEach(() => {
   vi.restoreAllMocks()
   Element.prototype.scrollIntoView = scrollIntoView
 })
+
+/**
+ * Comments is the thread as the viewer mounts it: the thread and its pins come from useThread, held
+ * above the panel, and the component draws them. pins is the frame's side, given while pins can show.
+ */
+function Comments({ pins, onDraft, ...props }: Omit<ComponentProps<typeof CommentsView>, 'thread' | 'draft'> & { pins?: ThreadPins; onDraft?: (d: CommentDraft) => void }) {
+  const thread = useThread(props.drop.slug, pins)
+  const draft = useCommentDraft(props.drop.slug)
+  useEffect(() => {
+    onDraft?.(draft)
+  })
+  return <CommentsView {...props} thread={thread} draft={draft} />
+}
 
 const me: User = { id: 'B', email: 'bob@example.com', name: 'Bob', admin: false, bio: '', avatarUrl: null }
 const drop: Drop = {
@@ -50,7 +66,7 @@ const people = [
  * parameter because the cap is the instance's, and the byte test needs one small enough to cross with
  * a word.
  */
-function server(opts: { maxCommentBytes?: number; items?: Comment[]; people?: typeof people; hold?: (q: string) => Promise<void> | undefined; unread?: boolean; refuseReactions?: boolean; refuse?: string; gate?: Promise<void> } = {}) {
+function server(opts: { maxCommentBytes?: number; items?: Comment[]; people?: typeof people; hold?: (q: string) => Promise<void> | undefined; unread?: boolean; refuseReactions?: boolean; refuse?: string; gate?: Promise<void>; holdPost?: Promise<void> } = {}) {
   const calls: Call[] = []
   let items = opts.items ?? [mine, theirs]
   const offered = opts.people ?? people
@@ -72,6 +88,7 @@ function server(opts: { maxCommentBytes?: number; items?: Comment[]; people?: ty
         return new Response(JSON.stringify({ items: offered.filter((o) => o.name.toLowerCase().includes(q) || o.email.includes(q)).slice(0, 8) }))
       }
       if (url === '/api/v1/drops/lunch/comments' && method === 'POST') {
+        await opts.holdPost
         const sent = JSON.parse(init?.body as string) as { body: string; parentId?: string; mentions?: string[] }
         const c: Comment = { id: `C${items.length + 10}`, author: { id: me.id, email: me.email, name: me.name }, body: sent.body, createdAt: new Date().toISOString(), parentId: sent.parentId ?? null, replies: [], version: null, resolved: null, via: null, anchor: null, number: null, editedAt: null, reactions: [], changeRequest: (sent as { changeRequest?: boolean }).changeRequest ?? false, mentions: offered.filter((o) => sent.mentions?.includes(o.id)) }
         // The server pages by top-level comment and nests replies under their parent.
@@ -381,12 +398,12 @@ test('the chip of a pin on another page moves the frame and then focuses it', as
   server({ items: [here, elsewhere] })
   const pins = threadPins('/')
   const view = renderApp(<Comments drop={drop} me={me} pins={pins} />)
-  await userEvent.click(await screen.findByRole('button', { name: 'Show #2 on the page' }))
+  await userEvent.click(await screen.findByRole('button', { name: /^Show #2 on / }))
   expect(pins.moveTo).toHaveBeenCalledWith('/about')
   expect(pins.focus).not.toHaveBeenCalled()
   view.rerender(<Comments drop={drop} me={me} pins={{ ...pins, path: '/about' }} />)
   await vi.waitFor(() => expect(pins.focus).toHaveBeenCalledWith('C2'))
-  await userEvent.click(screen.getByRole('button', { name: 'Show #2 on the page' }))
+  await userEvent.click(screen.getByRole('button', { name: /^Show #2 on / }))
   expect(pins.focus).toHaveBeenCalledTimes(2)
   expect(pins.moveTo).toHaveBeenCalledTimes(1)
 })
@@ -397,7 +414,7 @@ test('after a deploy, a pin whose element is gone says so', async () => {
   renderApp(<Comments drop={drop} me={me} pins={pins} />)
   const card = (await screen.findByText('Here')).closest('li')!
   expect(within(card).getByText('Its spot is no longer on the page.')).toBeInTheDocument()
-  expect(within(card).queryByRole('button', { name: 'Show #1 on the page' })).not.toBeInTheDocument()
+  expect(within(card).queryByRole('button', { name: /^Show #1 on / })).not.toBeInTheDocument()
   // A pin on another page is not judged by this page's answers.
   expect(within(screen.getByText('Elsewhere').closest('li')!).queryByText('Its spot is no longer on the page.')).not.toBeInTheDocument()
 })
@@ -407,14 +424,14 @@ test('without the frame, pinned comments keep a plain mark and nothing is sent',
   renderApp(<Comments drop={drop} me={me} />)
   await screen.findByText('Here')
   expect(screen.getByRole('img', { name: 'Pinned' })).toBeInTheDocument()
-  expect(screen.queryByRole('button', { name: 'Show #1 on the page' })).not.toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: /^Show #1 on / })).not.toBeInTheDocument()
 })
 
 test('a chip whose page the frame never reached does not focus that pin later', async () => {
   server({ items: [here, elsewhere] })
   const pins = threadPins('/')
   const view = renderApp(<Comments drop={drop} me={me} pins={pins} />)
-  await userEvent.click(await screen.findByRole('button', { name: 'Show #2 on the page' }))
+  await userEvent.click(await screen.findByRole('button', { name: /^Show #2 on / }))
   view.rerender(<Comments drop={drop} me={me} pins={{ ...pins, path: '/contact' }} />)
   view.rerender(<Comments drop={drop} me={me} pins={{ ...pins, path: '/about' }} />)
   await new Promise((r) => setTimeout(r, 20))
@@ -435,7 +452,7 @@ test('the chip focuses its pin after the frame was between pages', async () => {
   server({ items: [here, elsewhere] })
   const pins = threadPins('/')
   const view = renderApp(<Comments drop={drop} me={me} pins={pins} />)
-  await userEvent.click(await screen.findByRole('button', { name: 'Show #2 on the page' }))
+  await userEvent.click(await screen.findByRole('button', { name: /^Show #2 on / }))
   view.rerender(<Comments drop={drop} me={me} />)
   view.rerender(<Comments drop={drop} me={me} pins={{ ...pins, path: '/about' }} />)
   await vi.waitFor(() => expect(pins.focus).toHaveBeenCalledWith('C2'))
@@ -740,4 +757,141 @@ test('taking back the last of a reaction leaves the focus on React', async () =>
   await userEvent.click(await screen.findByRole('button', { name: '❤️ 1, you reacted. Press to take yours back.' }))
   await waitFor(() => expect(screen.queryByRole('button', { name: /^❤️/ })).not.toBeInTheDocument())
   expect(screen.getByRole('button', { name: "Add a reaction to Zed's comment" })).toHaveFocus()
+})
+
+// The draft is the viewer's, so the box at a spot on the page and this box are one draft.
+function withDraft() {
+  const got: { draft: CommentDraft | null } = { draft: null }
+  renderApp(<Comments drop={drop} me={me} onDraft={(d) => (got.draft = d)} />)
+  return () => got.draft!
+}
+
+test('the box shows the draft it is given and writes to it', async () => {
+  server()
+  const draft = withDraft()
+  const box = await screen.findByRole('textbox', { name: 'Add a comment' })
+  act(() => {
+    draft().setBody('Written elsewhere')
+    draft().setChangeRequest(true)
+  })
+  expect(box).toHaveValue('Written elsewhere')
+  expect(screen.getByRole('button', { name: 'Change request' })).toHaveAttribute('aria-pressed', 'true')
+  await userEvent.type(box, ', then here')
+  await waitFor(() => expect(draft().body).toBe('Written elsewhere, then here'))
+  await userEvent.click(screen.getByRole('button', { name: 'Change request' }))
+  await waitFor(() => expect(draft().changeRequest).toBe(false))
+})
+
+test('a reply draft set elsewhere is in the reply box when Reply is pressed', async () => {
+  server()
+  const draft = withDraft()
+  const card = (await screen.findByText('Theirs')).closest('li')!
+  act(() => draft().setReply('C2', 'Half a reply'))
+  await userEvent.click(within(card).getByRole('button', { name: /^Reply to/ }))
+  expect(await within(card).findByRole('textbox', { name: /^Reply to/ })).toHaveValue('Half a reply')
+  // Left by Esc, what it holds goes back to the draft.
+  await userEvent.type(within(card).getByRole('textbox', { name: /^Reply to/ }), ', more')
+  await userEvent.keyboard('{Escape}')
+  await waitFor(() => expect(draft().replies.C2).toBe('Half a reply, more'))
+})
+
+test('a post clears the draft', async () => {
+  server()
+  const draft = withDraft()
+  await userEvent.type(await screen.findByRole('textbox', { name: 'Add a comment' }), 'Posted from the panel')
+  await userEvent.click(screen.getByRole('button', { name: 'Change request' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Post' }))
+  await screen.findByText('Posted from the panel')
+  await waitFor(() => expect(draft().body).toBe(''))
+  expect(draft().changeRequest).toBe(false)
+  expect(draft().picked).toEqual([])
+})
+
+// The draft outlives the thread's view: the panel can close, or show another tab, at any moment.
+function Shown({ onDraft }: { onDraft: (d: CommentDraft) => void }) {
+  const [show, setShow] = useState(true)
+  const thread = useThread('lunch', undefined)
+  const draft = useCommentDraft('lunch')
+  useEffect(() => {
+    onDraft(draft)
+  })
+  return (
+    <>
+      <button onClick={() => setShow((v) => !v)}>Toggle panel</button>
+      {show && <CommentsView drop={drop} me={me} thread={thread} draft={draft} />}
+    </>
+  )
+}
+
+test('a post that lands after the thread is put away still clears the draft, so it cannot be posted twice', async () => {
+  let release = () => {}
+  server({ holdPost: new Promise<void>((r) => (release = r)) })
+  const got: { draft: CommentDraft | null } = { draft: null }
+  renderApp(<Shown onDraft={(d) => (got.draft = d)} />)
+  await userEvent.type(await screen.findByRole('textbox', { name: 'Add a comment' }), 'Only once')
+  await userEvent.click(screen.getByRole('button', { name: 'Post' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Toggle panel' }))
+  expect(got.draft!.body).toBe('Only once')
+  await act(async () => release())
+  await waitFor(() => expect(got.draft!.body).toBe(''))
+})
+
+test('what is typed while a post is sending is kept when it lands', async () => {
+  let release = () => {}
+  server({ holdPost: new Promise<void>((r) => (release = r)) })
+  const got: { draft: CommentDraft | null } = { draft: null }
+  renderApp(<Shown onDraft={(d) => (got.draft = d)} />)
+  const box = await screen.findByRole('textbox', { name: 'Add a comment' })
+  await userEvent.type(box, 'First')
+  await userEvent.click(screen.getByRole('button', { name: 'Post' }))
+  await userEvent.type(box, ', and a second thought')
+  await act(async () => release())
+  await screen.findByText('First')
+  // The posted words are gone, so they are not posted twice; what was added since is kept.
+  await waitFor(() => expect(got.draft!.body).toBe(', and a second thought'))
+})
+
+test('a reply being typed is kept when the thread is put away without the box being closed', async () => {
+  server()
+  renderApp(<Shown onDraft={() => {}} />)
+  const card = () => screen.findByText('Theirs').then((el) => el.closest('li')!)
+  await userEvent.click(within(await card()).getByRole('button', { name: /^Reply to/ }))
+  await userEvent.type(within(await card()).getByRole('textbox', { name: /^Reply to/ }), 'Half a reply')
+  // As a tab does: the view goes on the press, before the box hears of any focus leaving.
+  fireEvent.click(screen.getByRole('button', { name: 'Toggle panel' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Toggle panel' }))
+  await userEvent.click(within(await card()).getByRole('button', { name: /^Reply to/ }))
+  expect(within(await card()).getByRole('textbox', { name: /^Reply to/ })).toHaveValue('Half a reply')
+})
+
+test('a reply that lands late does not close the reply box opened since on another comment', async () => {
+  let release = () => {}
+  server({ holdPost: new Promise<void>((r) => (release = r)) })
+  renderApp(<Comments drop={drop} me={me} />)
+  const theirsCard = (await screen.findByText('Theirs')).closest('li')!
+  await userEvent.click(within(theirsCard).getByRole('button', { name: /^Reply to/ }))
+  await userEvent.type(within(theirsCard).getByRole('textbox', { name: /^Reply to/ }), 'On its way')
+  await userEvent.click(within(theirsCard).getByRole('button', { name: 'Post reply' }))
+  const mineCard = screen.getByText('Mine').closest('li')!
+  await userEvent.click(within(mineCard).getByRole('button', { name: /^Reply to/ }))
+  await userEvent.type(within(mineCard).getByRole('textbox', { name: /^Reply to/ }), 'Meanwhile')
+  await act(async () => release())
+  await screen.findByText('On its way')
+  expect(within(screen.getByText('Mine').closest('li')!).getByRole('textbox', { name: /^Reply to/ })).toHaveValue('Meanwhile')
+})
+
+// The focus can be put back in the box without the box hearing of it, as when what had the focus
+// goes away and the browser's own blur for it arrives late. A click on the box opens it all the same.
+test('a click opens the comment box even when the focus is already in it', async () => {
+  server()
+  renderApp(<Comments drop={drop} me={me} />)
+  const box = await screen.findByRole('textbox', { name: 'Add a comment' })
+  box.focus()
+  // The box is told the focus left, while it is in fact still there.
+  fireEvent.blur(box)
+  expect(box).toHaveFocus()
+  expect(box).toHaveAttribute('rows', '1')
+  await userEvent.click(box)
+  expect(box).toHaveAttribute('rows', '3')
+  expect(screen.getByRole('button', { name: 'Change request' })).toBeInTheDocument()
 })

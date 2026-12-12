@@ -126,18 +126,23 @@
     .caret{position:fixed;display:none;width:2px;margin-left:-1px;border-radius:1px;background:#0D9488;pointer-events:none}
     @media (prefers-reduced-motion:reduce){.outline{transition:none}}
     .outline.sel{border-color:#2DD4BF;box-shadow:0 0 0 3px rgba(45,212,191,.18)}
-    .draft{position:absolute;display:none;width:26px;height:26px;border-radius:3px 13px 13px 13px;background:#2DD4BF;
-      border:2px solid #fff;box-shadow:0 2px 6px rgba(15,23,42,.35);pointer-events:none;box-sizing:border-box}
+    .draft{position:absolute;display:none;width:26px;height:26px;border-radius:4px 13px 13px 13px;background:#2DD4BF;
+      box-shadow:inset 0 0 0 1.5px #fff,0 1px 2px rgba(15,23,42,.25),0 4px 10px rgba(15,23,42,.18);pointer-events:none;box-sizing:border-box}
     .draft.land{animation:land 1.2s cubic-bezier(.2,.8,.2,1) .1s 1}
-    @keyframes land{0%{box-shadow:0 0 0 0 rgba(45,212,191,.5),0 2px 6px rgba(15,23,42,.35)}
-      100%{box-shadow:0 0 0 10px rgba(45,212,191,0),0 2px 6px rgba(15,23,42,.35)}}
+    @keyframes land{0%{box-shadow:inset 0 0 0 1.5px #fff,0 1px 2px rgba(15,23,42,.25),0 4px 10px rgba(15,23,42,.18),0 0 0 0 rgba(45,212,191,.5)}
+      100%{box-shadow:inset 0 0 0 1.5px #fff,0 1px 2px rgba(15,23,42,.25),0 4px 10px rgba(15,23,42,.18),0 0 0 10px rgba(45,212,191,0)}}
     @media (prefers-reduced-motion:reduce){.draft.land{animation:none}}
     .outline.fixed,.pin.fixed,.draft.fixed{position:fixed}
-    .pin{position:absolute;width:26px;height:26px;border-radius:3px 13px 13px 13px;
-      background:#115E59;color:#fff;font:600 12px/22px ui-monospace,SFMono-Regular,Menlo,monospace;text-align:center;
-      border:2px solid #fff;box-shadow:0 2px 6px rgba(15,23,42,.35);pointer-events:auto;cursor:pointer;box-sizing:border-box;user-select:none}
-    .pin.done{background:#94A3B8}
-    .pin.act{box-shadow:0 0 0 3px #5EEAD4,0 2px 6px rgba(15,23,42,.35)}
+    .pin{position:absolute;display:block;width:26px;height:26px;margin:0;padding:0;border:0;border-radius:4px 13px 13px 13px;
+      background:none;color:#fff;font:600 12px/26px ui-monospace,SFMono-Regular,Menlo,monospace;text-align:center;
+      appearance:none;-webkit-appearance:none;outline:none;pointer-events:auto;cursor:pointer;box-sizing:border-box;
+      user-select:none;-webkit-user-select:none;-webkit-tap-highlight-color:transparent;touch-action:manipulation}
+    .pin:focus-visible{outline:2px solid #0D9488;outline-offset:5px}
+    .g{display:block;width:26px;height:26px;border-radius:inherit;background:#115E59;
+      box-shadow:inset 0 0 0 1.5px #fff,0 1px 2px rgba(15,23,42,.25),0 4px 10px rgba(15,23,42,.18);box-sizing:border-box}
+    .pin.done .g{background:#94A3B8}
+    .pin.act .g{box-shadow:inset 0 0 0 1.5px #fff,0 0 0 3px #5EEAD4,0 4px 10px rgba(15,23,42,.18)}
+    .pin.emph{box-shadow:0 0 0 3px #5EEAD4}
   </style><div class="catch"></div><div class="outline"></div><div class="caret"></div><div class="pins"></div><div class="draft"></div>`
   const catcher = root.querySelector('.catch')
   const outline = root.querySelector('.outline')
@@ -159,6 +164,68 @@
   let pins = []
   let active = null
   const divs = new Map() // pin id -> its marker
+  // A marker is emphasised, with a ring in light teal and no motion, while it is pointed at: the pointer is on
+  // it, the keyboard's focus is on it, the dashboard highlights it (its comment is pointed at in the
+  // panel), or it was just tapped. The dashboard hears which one the pointer or the focus is on, one
+  // id at a time, and only when it changes.
+  let over = null // the marker under the pointer
+  let focused = null // the marker with the keyboard's focus
+  let highlighted = null
+  let tapped = null
+  let tapTimer = 0
+  let refocusing = false // the dashboard is handing the focus back to a marker
+  let told // the id last sent as od:hover
+  let telling = false
+  const emphasised = (id) => id === over || id === focused || id === highlighted || id === tapped
+  // The focus leaves one marker before it reaches the next, and the pointer likewise, so the
+  // dashboard is told once both have happened: it never hears "none" between two markers.
+  const tell = () => {
+    telling = false
+    const now = over ?? focused
+    if (now === told || (told === undefined && now === null)) return
+    told = now
+    post({ type: 'od:hover', id: now })
+  }
+  const mark = () => {
+    for (const [id, d] of divs) d.classList.toggle('emph', emphasised(id))
+    if (telling) return
+    telling = true
+    setTimeout(tell, 0)
+  }
+
+  // ---- where a marker is (the dashboard draws beside it) ----
+  // The dashboard may track one marker, or the draft pin as 'draft'. It is told the marker's box in
+  // this frame's viewport, and whether any of it is in view, once and then whenever either changes;
+  // a marker that is not drawn has no box, and is reported again when it is drawn. Growing when
+  // emphasised does not change the box. Only the dashboard says what is tracked: it stays tracked
+  // through new pins and a new pick, and ends with od:track or when the page changes.
+  let tracked = null
+  let lastRect = ''
+  let trackedMoves = false // the tracked marker is on a fixed or sticky element, measured every frame
+  const trackedEl = () => (tracked === null ? null : tracked === 'draft' ? (draft.style.display === 'block' ? draft : null) : divs.get(tracked) || null)
+  const round = (v) => Math.round(v * 100) / 100
+  const report = () => {
+    if (tracked === null) return
+    const d = trackedEl()
+    let rect = null
+    let inView = false
+    if (d) {
+      const r = d.getBoundingClientRect()
+      rect = { left: round(r.left), top: round(r.top), width: round(r.width), height: round(r.height) }
+      inView = r.right > 0 && r.bottom > 0 && r.left < innerWidth && r.top < innerHeight
+    }
+    const s = JSON.stringify([tracked, rect, inView])
+    if (s === lastRect) return
+    lastRect = s
+    post({ type: 'od:rect', id: tracked, rect, inView })
+  }
+  const track = (id) => {
+    tracked = id
+    lastRect = ''
+    const d = trackedEl()
+    trackedMoves = !!d && moving.some((m) => m[0] === d)
+    report()
+  }
   const moving = [] // markers on fixed or sticky elements, refreshed every animation frame
 
   // ---- placing markers (section 14) ----
@@ -225,11 +292,43 @@
       keep.add(p.id)
       let d = divs.get(p.id)
       if (!d) {
-        d = document.createElement('div')
-        d.setAttribute('role', 'button')
+        d = document.createElement('button')
+        d.type = 'button'
+        d.appendChild(document.createElement('span')).className = 'g'
         d.addEventListener('click', (e) => {
           e.stopPropagation()
-          post({ type: 'od:clicked', id: p.id })
+          // A tap has no pointer resting on the marker, so it gets the emphasis once, for as long
+          // as the marker takes to grow. A click from the keyboard has no detail, and its marker
+          // has the focus.
+          if (e.detail > 0 && over !== p.id) {
+            tapped = p.id
+            clearTimeout(tapTimer)
+            tapTimer = setTimeout(() => {
+              tapped = null
+              mark()
+            }, 400)
+            mark()
+          }
+          post({ type: 'od:clicked', id: p.id, key: e.detail === 0 })
+        })
+        d.addEventListener('pointerenter', (e) => {
+          if (e.pointerType === 'touch') return
+          over = p.id
+          mark()
+        })
+        d.addEventListener('pointerleave', () => {
+          if (over === p.id) over = null
+          mark()
+        })
+        d.addEventListener('focus', () => {
+          // Only the keyboard's focus counts, which the browser tells apart from a press's.
+          if (!refocusing && !d.matches(':focus-visible')) return
+          focused = p.id
+          mark()
+        })
+        d.addEventListener('blur', () => {
+          if (focused === p.id) focused = null
+          mark()
         })
         divs.set(p.id, d)
         layer.appendChild(d)
@@ -237,8 +336,8 @@
       d.dataset.id = p.id
       // Posted is dark teal with its number, the one in the thread; selected adds a light teal ring;
       // resolved is grey and keeps its number.
-      d.className = 'pin' + (p.resolved ? ' done' : '') + (active === p.id ? ' act' : '')
-      d.textContent = String(p.number)
+      d.className = 'pin' + (p.resolved ? ' done' : '') + (active === p.id ? ' act' : '') + (emphasised(p.id) ? ' emph' : '')
+      d.firstChild.textContent = String(p.number)
       d.setAttribute('aria-label', 'Comment ' + p.number)
       const dx = pinX(p.point, m.fixed)
       const dy = pinY(p.point, m.fixed)
@@ -248,8 +347,12 @@
       if (!keep.has(id)) {
         d.remove()
         divs.delete(id)
+        // A marker that goes takes the pointer's and the focus's claim on it along.
+        if (over === id) over = null
+        if (focused === id) focused = null
       }
     }
+    mark()
     const target = picked || hovered
     if (target && target.isConnected) {
       const fixed = stuck(target)
@@ -281,6 +384,9 @@
       lastLocated = s
       post({ type: 'od:located', results })
     }
+    const td = trackedEl()
+    trackedMoves = !!td && moving.some((m) => m[0] === td)
+    report()
     if (moving.length) follow()
   }
 
@@ -312,6 +418,7 @@
         d.style.left = r.left + dx(r) + 'px'
         d.style.top = r.top + dy(r) + 'px'
       }
+      if (trackedMoves) report()
       requestAnimationFrame(step)
     }
     requestAnimationFrame(step)
@@ -332,6 +439,26 @@
     if (e.target !== document) move()
   }, true)
   for (const type of ['load', 'transitionend', 'animationend']) addEventListener(type, move, true)
+  // The page's own scroll moves no marker in the document, but it does move the tracked one in the viewport.
+  addEventListener('scroll', report, true)
+  // A press on the page, outside anything of ours, puts away what the dashboard has open beside the
+  // tracked marker. It is said only while something is tracked, and says nothing of where.
+  // A finger that goes down may be starting a scroll, so a touch is a press only once it is lifted
+  // without the browser having taken it over.
+  let touchDown = null
+  addEventListener('pointerdown', (e) => {
+    if (tracked === null || e.composedPath().includes(host)) return
+    if (e.pointerType === 'touch') touchDown = e.pointerId
+    else post({ type: 'od:press' })
+  }, true)
+  addEventListener('pointerup', (e) => {
+    if (e.pointerId !== touchDown) return
+    touchDown = null
+    if (tracked !== null) post({ type: 'od:press' })
+  }, true)
+  addEventListener('pointercancel', (e) => {
+    if (e.pointerId === touchDown) touchDown = null
+  }, true)
   if (document.fonts) document.fonts.ready.then(move)
 
   // ---- picking a spot: a catcher over the page takes every pointer event (sections 3.2 and 16) ----
@@ -468,7 +595,11 @@
     // Pins belong to a page; the dashboard sends the new page's own.
     pins = []
     matched.clear()
+    // What was pointed at and tracked belonged to the page that was showing: the marker is reported
+    // gone, and the dashboard asks again for what it wants on the new page.
+    highlighted = null
     recompute()
+    tracked = null
     post({ type: 'od:navigated', path: k })
   }
   for (const m of ['pushState', 'replaceState']) {
@@ -503,6 +634,20 @@
       matched.clear()
       lastLocated = ''
       recompute()
+    } else if (m.type === 'od:track') {
+      track(typeof m.id === 'string' ? m.id.slice(0, 200) : null)
+    } else if (m.type === 'od:refocus') {
+      // The dashboard hands the focus back, say after Esc in what it drew beside the marker.
+      const d = typeof m.id === 'string' ? divs.get(m.id) : null
+      if (d) {
+        refocusing = true
+        d.focus({ preventScroll: true, focusVisible: true })
+        refocusing = false
+      }
+    } else if (m.type === 'od:highlight') {
+      // Emphasis only: unlike od:focus it never scrolls the page.
+      highlighted = typeof m.id === 'string' ? m.id : null
+      mark()
     } else if (m.type === 'od:focus') {
       active = String(m.id)
       const p = pins.find((x) => x.id === active)
