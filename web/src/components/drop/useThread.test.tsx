@@ -107,12 +107,12 @@ test('a chip for a pin on another page moves the frame and focuses the pin once 
   await vi.waitFor(() => expect(pins.focus).toHaveBeenCalledWith('C2'))
 })
 
-test('pinOf names the page of a pin that is elsewhere and not of one that is here', async () => {
+test('pinOf keeps the target path inside the navigation action', async () => {
   server([here, elsewhere, plain])
   const t = mount(framePins('/'))
   await vi.waitFor(() => expect(t.thread()?.items.length).toBe(3))
-  expect(t.thread().pinOf(elsewhere)).toMatchObject({ number: 2, gone: false, page: '/about' })
-  expect(t.thread().pinOf(here)!.page).toBeUndefined()
+  expect(t.thread().pinOf(elsewhere)).toEqual({ number: 2, gone: false, onShow: expect.any(Function) })
+  expect(t.thread().pinOf(here)).toEqual({ number: 1, gone: false, onShow: expect.any(Function) })
   expect(t.thread().pinOf(plain)).toBeUndefined()
   // Without the frame nothing is known of pages.
   const bare = mount(undefined)

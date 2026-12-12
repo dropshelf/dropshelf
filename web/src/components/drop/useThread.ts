@@ -22,8 +22,6 @@ export type ThreadPins = {
 export type ThreadPin = {
   number: number
   gone: boolean
-  /** The pin's page, when it is not the frame's. */
-  page?: string
   onShow?: () => void
 }
 
@@ -115,7 +113,7 @@ export function useThread(slug: string, pins: ThreadPins | undefined): Thread {
         pins.moveTo(target)
       }
     }
-    return { number: c.number, gone, ...(target !== pins.path ? { page: target } : {}), onShow: gone || hidden ? undefined : onShow }
+    return { number: c.number, gone, onShow: gone || hidden ? undefined : onShow }
   }
   // While pins are shown the whole thread is read, since a pin may belong to a comment on a later page.
   const { hasNextPage, isFetchingNextPage, fetchNextPage, isSuccess } = query

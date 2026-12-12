@@ -15,7 +15,7 @@ import ReactionPicker from './ReactionPicker'
 import Reactions from './Reactions'
 import { Byline, CommentText } from './CommentBody'
 import { nameOf, shortName } from './names'
-import { pageLabel } from './pageLabel'
+import type { ThreadPin } from './useThread'
 
 // The actions float as a small bar at the right end of the item's own header row, centred on it and
 // inside the comment (design-system.html, Comments), so they take no line of their own. At rest the
@@ -142,7 +142,7 @@ export default function CommentCard({ comment: c, drop, me, highlight, highlight
   ringed?: number
   onReply: () => void
   replyBox?: ReactNode
-  pin?: { number: number; gone: boolean; page?: string; onShow?: () => void }
+  pin?: ThreadPin
   onOpenChange?: (open: boolean) => void
   /** Hears the pointer or the keyboard's focus coming onto the comment, its replies included, and leaving it. */
   onHover?: (on: boolean) => void
@@ -271,35 +271,30 @@ export default function CommentCard({ comment: c, drop, me, highlight, highlight
   const spots = count && <span className="shrink-0 font-sans font-medium">{count}</span>
   const number = () => {
     if (c.number === null) return null
-    const plain = cn('inline-flex h-5 shrink-0 items-center gap-1 font-mono text-xs leading-none', count && 'max-w-full')
+    const plain = 'inline-flex h-5 shrink-0 items-center gap-1 font-mono text-xs leading-none'
     if (!pin) return <span className={cn(plain, 'font-medium text-faint')}>#{c.number}</span>
     const tone = isResolved ? 'text-text-muted' : 'text-accent-text'
     const glyph = <PinGlyph filled mark="none" className="size-4 shrink-0" />
-    // A pin on another page of the drop says which: "#3 · /pricing", a long page cut in the middle,
-    // whole in the tooltip and the name.
-    const where = pin.page !== undefined && <span className={cn('font-sans font-medium whitespace-nowrap', count && 'truncate')}>· {pageLabel(pin.page)}</span>
     return pin.onShow ? (
-      <Tooltip label={`Show${count ? ' ' + count : ''} on ${pin.page ?? 'the page'}`}>
+      <Tooltip label={`Show${count ? ' ' + count : ''} on the page`}>
         <button
           type="button"
-          aria-label={`Show #${c.number} on ${pin.page ?? 'the page'}${count ? ', ' + count : ''}`}
+          aria-label={`Show #${c.number} on the page${count ? ', ' + count : ''}`}
           onClick={pin.onShow}
           className={cn(plain, tone, '-ml-[3px] rounded-sm px-[3px] font-semibold transition-colors duration-[120ms] hover:bg-accent-soft focus-ring')}
         >
           #{c.number}
           {glyph}
           {spots}
-          {where}
         </button>
       </Tooltip>
     ) : (
-      <span className={cn(plain, tone, 'font-semibold')} title={pin.page}>
+      <span className={cn(plain, tone, 'font-semibold')}>
         #{c.number}
         <span role="img" aria-label={isResolved ? 'Pinned, resolved' : 'Pinned'} className="inline-flex">
           {glyph}
         </span>
         {spots}
-        {where}
       </span>
     )
   }

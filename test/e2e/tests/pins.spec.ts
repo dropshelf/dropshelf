@@ -271,6 +271,12 @@ test('two grouped comments keep their own spots as live figures change or disapp
   const add = async (selector: string) => {
     await composer.getByRole('button', { name: 'Add another spot' }).click()
     await expect(tools.getByText('1 spot')).toBeVisible()
+    // The toolbar appears before the frame receives the message to start picking.
+    // Wait for its overlay to cover this spot before issuing the single click.
+    await expect.poll(() => frame.locator(selector).evaluate((el) => {
+      const r = el.getBoundingClientRect()
+      return document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)?.localName
+    })).toBe('dropshelf-pins')
     await press(selector)
     await expect(tools.getByText('2 spots')).toBeVisible()
     await tools.getByRole('button', { name: 'Done selecting' }).click()
