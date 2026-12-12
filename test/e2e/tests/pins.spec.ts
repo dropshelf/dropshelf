@@ -127,8 +127,9 @@ test('a pinned comment, a deploy, and the spot that went', async ({ browser }) =
   }
 })
 
-// The centre of March's pin sits below the short line, in the gap before Churn.
-const grouped = page('<p id="march" style="line-height:16px;margin-bottom:32px">March</p><p id="churn" style="padding:8px">Churn</p>')
+// March's pin hangs below the short line, in the gap before Churn. Keeping the spots on
+// opposite sides of the page makes the same card open to the right and then to the left.
+const grouped = page('<p id="march" style="line-height:16px;margin-bottom:32px;margin-right:50%">March</p><p id="churn" style="padding:8px;margin-left:50%">Churn</p>')
 
 for (const input of ['mouse', 'touch']) {
   test(`a grouped pin keeps one draft and opens one thread at both spots by ${input}`, async ({ browser }) => {
@@ -204,6 +205,13 @@ for (const input of ['mouse', 'touch']) {
         if (!touch) {
           const card = viewer.getByRole('dialog', { name: /^Comment 1 from / })
           await expect(card.getByText(words)).toBeVisible()
+          // Measure after the opening animation. The 26px pin starts at the picked centre.
+          await expect(card.getByRole('button', { name: 'Send' })).not.toHaveAttribute('aria-disabled', 'true')
+          const spot = (await p.frameLocator(`iframe[title="${name} website"]`).locator(selector).boundingBox())!
+          const pinX = spot.x + spot.width / 2
+          const panel = (await card.boundingBox())!
+          const gap = selector === '#march' ? panel.x - (pinX + 26) : pinX - (panel.x + panel.width)
+          expect(Math.abs(gap - 8)).toBeLessThanOrEqual(1)
           await p.keyboard.press('Escape')
           await expect(card).toHaveCount(0)
         }
