@@ -109,7 +109,7 @@ For what a thing is, how it behaves and why. Opinion and trade-offs are welcome;
 ## Reference
 
 For lookup. Austere and complete; structure mirrors the product. Hand-written reference is rare:
-prefer generating it (SKILL.md section 3).
+prefer [generated reference](README.md#3-generated-reference).
 
 ```mdx
 <One sentence of scope. For generated pages: "Generated from dropshelf core at <commit>.">

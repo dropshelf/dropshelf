@@ -28,9 +28,7 @@ func repoRoot(t *testing.T) string {
 	}
 }
 
-// CLAUDE.md carries AGENTS.md word for word under its own title, then a section of its own, so an
-// agent that reads only one of the two files gets the same instructions. A change to one is copied
-// into the other.
+// CLAUDE.md carries AGENTS.md word for word under its own title so either agent gets the same guidance.
 func TestClaudeMDCarriesAgentsMD(t *testing.T) {
 	root := repoRoot(t)
 	read := func(name string) string {
@@ -49,5 +47,26 @@ func TestClaudeMDCarriesAgentsMD(t *testing.T) {
 	}
 	if !strings.HasPrefix(claudeBody, strings.TrimRight(agentsBody, "\n")+"\n") {
 		t.Fatal("CLAUDE.md does not start with the text of AGENTS.md: copy the change from one file into the other")
+	}
+}
+
+func TestContributorGuides(t *testing.T) {
+	root := repoRoot(t)
+	agents, err := os.ReadFile(filepath.Join(root, "AGENTS.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, guide := range []string{
+		"contributing/docs-style/README.md",
+		"contributing/docs-style/templates.md",
+		"contributing/release/README.md",
+		"contributing/release/entry.md",
+	} {
+		if !strings.Contains(string(agents), "]("+guide+")") {
+			t.Errorf("AGENTS.md does not link to %s", guide)
+		}
+		if _, err := os.ReadFile(filepath.Join(root, guide)); err != nil {
+			t.Error(err)
+		}
 	}
 }

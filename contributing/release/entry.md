@@ -1,11 +1,10 @@
 # Writing a release's changelog entry
 
-A release has one entry, `docs/changelog/<version>.json`. The notes on the GitHub release and the
-website's changelog are both made from it ([`SKILL.md`](SKILL.md) says how). This page is how the
-entry is written: the file, the areas, the kinds and the tone.
+A release has one entry, `docs/changelog/<version>.json`. The [release guide](README.md) explains
+how that file becomes both the notes on GitHub and the changelog on the website. This page covers
+the file format, the areas, the kinds and the tone.
 
-The house style of the docs applies to every word of an entry
-([`../docs-style/SKILL.md`](../docs-style/SKILL.md), section 4).
+Follow the [house style](../docs-style/README.md#4-house-style) throughout the entry.
 
 ## Who reads it
 

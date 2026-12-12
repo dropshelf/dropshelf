@@ -1,21 +1,13 @@
----
-name: release
-description: How to release a version of dropshelf, from "release a new version" to the website showing it. Covers reading what changed since the last release, proposing patch, minor or major, drafting the release's changelog entry and its notes for approval, tagging, watching the release run, and moving the website to the new release. Use when asked to release, cut, tag or ship a version or a release candidate, when writing or changing a file in docs/changelog/ or the notes on a GitHub release, and before adding or renaming a changelog area.
----
-
 # Release
 
 A release of dropshelf is one git tag. The tag builds the image, the chart and the CLI, and
-publishes the notes. This skill is the whole procedure, and the one place that says how a release
-is written about.
+publishes the notes. Follow this procedure to prepare a release, get approval and publish it.
 
-Three files hold the rest. Read each when its step comes:
+Read each of these files when you reach the relevant step.
 
-- [`docs/versioning.md`](../../../docs/versioning.md): what a patch, a minor and a major may change,
-  and how to decide for one change. It is the rule. This skill does not repeat it.
-- [`entry.md`](entry.md), beside this file: how a release's changelog entry is written. The file
-  format, the areas, the kinds, the tone.
-- [`.github/workflows/release.yml`](../../../.github/workflows/release.yml): what a tag publishes.
+- The [versioning policy](../../docs/versioning.md) defines what a patch, a minor and a major may change.
+- The [changelog guide](entry.md) covers the entry format, areas, kinds and tone.
+- The [release workflow](../../.github/workflows/release.yml) shows what a tag publishes.
 
 ## How a release is written about
 

@@ -4,6 +4,9 @@ Issues and pull requests are welcome. For anything larger than a small fix, open
 we can agree on the shape before you write the code. Security problems go through
 [SECURITY.md](SECURITY.md), not a public issue.
 
+For documentation changes, follow the [docs guide](contributing/docs-style/README.md).
+For versions, changelog entries and tags, follow the [release guide](contributing/release/README.md).
+
 ## Getting set up
 
 Go, the Makefile and Docker for the Compose stack's Postgres are all a backend contributor needs:

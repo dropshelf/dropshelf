@@ -1,8 +1,3 @@
----
-name: docs-style
-description: How dropshelf's documentation is structured and written. Use before writing, moving, splitting or reviewing any page under docs/, the README's documentation lines, or text that the site renders as reference (values.yaml comments, config field docs, CLI help and flag text, OpenAPI descriptions, MCP tool descriptions). Holds the page types and their templates, the site structure, the house style and the checklist to run before finishing.
----
-
 # Docs style
 
 The docs site (`dropshelf.ai/docs`, repo `dropshelf-web`) renders what this repository holds. This
@@ -27,7 +22,7 @@ Kubernetes style guides.
 
 A page that mixes types splits. The usual splits: a guide with a command table becomes a how-to plus a
 reference; a task with a paragraph of internals becomes the task plus one sentence linking the concept
-page. Templates for each type are in `templates.md` beside this file.
+page. Use the [page templates](templates.md) for each type.
 
 ## 2. Where a page goes
 

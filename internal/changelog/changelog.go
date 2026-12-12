@@ -6,7 +6,7 @@
 // text on the GitHub release is the same file in a shorter form (Notes), so the two cannot disagree.
 // A file carries no date: a release's date is its tag's, and whoever copies the files reads it there.
 //
-// How an entry is written, and how an area is chosen, is in .claude/skills/release/.
+// See contributing/release/entry.md for how to write an entry and choose an area.
 package changelog
 
 import (

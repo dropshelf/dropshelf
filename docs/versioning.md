@@ -180,5 +180,5 @@ installed only when named (`dropshelf upgrade --to v1.5.0-rc.1`).
 6. Tag, and let the release workflow publish the image, the chart, the signed CLI archives and the
    notes.
 
-The whole procedure, with how an entry is written, is in
-[`.claude/skills/release/SKILL.md`](../.claude/skills/release/SKILL.md).
+The [release guide](../contributing/release/README.md) covers the full procedure, including how
+to write the changelog entry.
