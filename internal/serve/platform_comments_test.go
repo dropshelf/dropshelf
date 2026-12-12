@@ -292,6 +292,102 @@ func TestCommentWritesHaveTheirOwnRate(t *testing.T) {
 	require.Equal(t, 200, f.platform("GET", "drop", "/_dropshelf/comments", "ALICE", "", nil).Code, "reading is not counted")
 }
 
+const pinAnchor = `{"path":"/","selector":"body > p:nth-of-type(1)","tag":"p","text":"March","box":{"x":0.1,"y":120,"w":0.5,"h":24},"width":1280,"point":{"x":0.25,"y":0.5}}`
+
+func TestAPinnedCommentFromTheDropHostKeepsItsAnchor(t *testing.T) {
+	f := newFixture(t, nil, 5<<20).withComments(t)
+	f.publish(t, "one", map[string]string{"index.html": commentsPage})
+	f.publish(t, "two", map[string]string{"index.html": commentsPage})
+
+	rr := f.platform("POST", "one", "/_dropshelf/comments", "ALICE", `{"body":"Too small.","changeRequest":true,"anchor":`+pinAnchor+`}`, nil)
+	require.Equal(t, 201, rr.Code, rr.Body.String())
+	posted := commentJSON(t, rr.Body.String())
+	require.JSONEq(t, pinAnchor, mustJSON(t, posted["anchor"]))
+
+	page, err := f.st.Social().ListComments(context.Background(), "S-one", store.ListOptions{})
+	require.NoError(t, err)
+	require.Len(t, page.Items, 1)
+	require.JSONEq(t, pinAnchor, string(page.Items[0].Anchor))
+	require.Equal(t, "ALICE", page.Items[0].UserID)
+
+	list := f.platform("GET", "one", "/_dropshelf/comments?limit=100", "BOB", "", nil)
+	require.Equal(t, 200, list.Code)
+	var got struct {
+		Items []struct {
+			ID     string
+			Anchor json.RawMessage
+		}
+	}
+	require.NoError(t, json.Unmarshal(list.Body.Bytes(), &got))
+	require.Len(t, got.Items, 1)
+	require.Equal(t, posted["id"], got.Items[0].ID)
+	require.JSONEq(t, pinAnchor, string(got.Items[0].Anchor))
+
+	other := f.platform("GET", "two", "/_dropshelf/comments?limit=100", "BOB", "", nil)
+	require.Equal(t, 200, other.Code)
+	require.NotContains(t, other.Body.String(), "Too small.")
+	require.NotContains(t, other.Body.String(), "nth-of-type")
+
+	rr = f.platform("POST", "two", "/_dropshelf/comments", "BOB", `{"body":"Same spot.","anchor":{"path":"/","selector":"#title","tag":"h1","text":""}}`, nil)
+	require.Equal(t, 201, rr.Code, rr.Body.String())
+	onTwo, err := f.st.Social().ListComments(context.Background(), "S-two", store.ListOptions{})
+	require.NoError(t, err)
+	require.Len(t, onTwo.Items, 1)
+	require.JSONEq(t, `{"path":"/","selector":"#title","tag":"h1","text":""}`, string(onTwo.Items[0].Anchor))
+	still, err := f.st.Social().ListComments(context.Background(), "S-one", store.ListOptions{})
+	require.NoError(t, err)
+	require.Len(t, still.Items, 1)
+	require.JSONEq(t, pinAnchor, string(still.Items[0].Anchor))
+}
+
+func TestTheDropHostRejectsBadAnchorsAndPinnedReplies(t *testing.T) {
+	f := newFixture(t, nil, 5<<20).withComments(t)
+	f.publish(t, "drop", map[string]string{"index.html": commentsPage})
+	count := func() int {
+		page, err := f.st.Social().ListComments(context.Background(), "S-drop", store.ListOptions{})
+		require.NoError(t, err)
+		n := 0
+		for _, c := range page.Items {
+			n += 1 + len(c.Replies)
+		}
+		return n
+	}
+
+	for name, anchor := range map[string]string{
+		"no selector":         `{"path":"/","tag":"p","text":""}`,
+		"empty selector":      `{"path":"/","selector":"","tag":"p","text":""}`,
+		"path not rooted":     `{"path":"about","selector":"p","tag":"p","text":""}`,
+		"bad tag":             `{"path":"/","selector":"p","tag":"P ","text":""}`,
+		"box without width":   `{"path":"/","selector":"p","tag":"p","text":"","box":{"x":0,"y":0,"w":1,"h":1}}`,
+		"width without box":   `{"path":"/","selector":"p","tag":"p","text":"","width":1280}`,
+		"point out of range":  `{"path":"/","selector":"p","tag":"p","text":"","point":{"x":1.5,"y":0.5}}`,
+		"another drop's id":   `{"path":"/","selector":"p","tag":"p","text":"","dropId":"S-other"}`,
+		"control character":   `{"path":"/","selector":"p\nq","tag":"p","text":""}`,
+		"selector over limit": `{"path":"/","selector":"` + strings.Repeat("a", 513) + `","tag":"p","text":""}`,
+		"not an object":       `"p"`,
+	} {
+		rr := f.platform("POST", "drop", "/_dropshelf/comments", "ALICE", `{"body":"x","anchor":`+anchor+`}`, nil)
+		require.Equal(t, 400, rr.Code, name+": "+rr.Body.String())
+	}
+	require.Zero(t, count(), "none of them wrote a comment")
+
+	rr := f.platform("POST", "drop", "/_dropshelf/comments", "ALICE", `{"body":"top"}`, nil)
+	require.Equal(t, 201, rr.Code, rr.Body.String())
+	parent := commentJSON(t, rr.Body.String())["id"].(string)
+	rr = f.platform("POST", "drop", "/_dropshelf/comments", "BOB", `{"body":"reply","parentId":"`+parent+`","anchor":`+pinAnchor+`}`, nil)
+	require.Equal(t, 400, rr.Code, "a reply cannot be pinned")
+	require.Equal(t, 1, count())
+	require.Equal(t, 201, f.platform("POST", "drop", "/_dropshelf/comments", "BOB", `{"body":"reply","parentId":"`+parent+`","anchor":null}`, nil).Code, "a null anchor is no anchor")
+	require.Equal(t, 2, count())
+}
+
+func mustJSON(t *testing.T, v any) string {
+	t.Helper()
+	b, err := json.Marshal(v)
+	require.NoError(t, err)
+	return string(b)
+}
+
 func mustAtoi(t *testing.T, s string) int {
 	t.Helper()
 	n := 0

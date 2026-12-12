@@ -29,16 +29,20 @@ const commentsPrefix = PlatformPrefix + "comments"
 //go:embed comments_assets/comments.js
 var commentsScript []byte
 
-// commentsVersion names the script's build. It is the script's ETag, and the suffix of an injected
-// page's ETag, so a new script reaches pages a browser has cached.
+// commentsVersion names the build of the widget and of the pin engine it draws its pins with. It is
+// the widget script's ETag, and the suffix of an injected page's ETag, so a new widget or a new engine
+// reaches pages a browser has cached.
 var commentsVersion = func() string {
-	sum := sha256.Sum256(commentsScript)
-	return hex.EncodeToString(sum[:])[:12]
+	sum := sha256.New()
+	sum.Write(commentsScript)
+	sum.Write(pinsScript)
+	return hex.EncodeToString(sum.Sum(nil))[:12]
 }()
 
-// commentsTag is the script tag added to a page. The script is deferred, so it runs once the page is
-// parsed, and it draws nothing until the page's own scripts have had their turn.
-const commentsTag = `<script src="` + CommentsScriptPath + `" defer></script>`
+// commentsTag is what is added to a page: the pin engine in its direct mode, then the widget, which
+// takes the engine's connection. Both are deferred and run in this order, once the page is parsed, and
+// they draw nothing until the page's own scripts have had their turn.
+const commentsTag = `<script src="` + PinsPath + `" data-host defer></script><script src="` + CommentsScriptPath + `" defer></script>`
 
 // CommentOps are the control plane's comment operations, each an http.Handler of the API that reads
 // the drop from the request's "slug" path value, the caller from the request's principal and the

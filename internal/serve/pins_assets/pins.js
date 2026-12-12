@@ -1,6 +1,8 @@
-// The pin script (design 2026-10-24 section 6). The drop host adds it to a page only when the
-// browser says the page is framed, and it stays silent until the dashboard named in its own tag
-// speaks to it. It never receives comment text: only ids, numbers, resolved flags and selectors
+// The pin script (design 2026-10-24 section 6). The drop host adds it to a page when the browser
+// says the page is framed, and it stays silent until the dashboard named in its own tag speaks to it.
+// A page opened as a top-level document gets it with data-host instead: it listens to no message,
+// and the comments widget that runs after it takes the one connection window.__dropshelfPins gives,
+// which carries the same messages in and out. It never receives comment text: only ids, numbers, resolved flags and selectors
 // (section 6.4). Pins are drawn here, inside the page, in a shadow root of our own, positioned in
 // document coordinates so they move with the page as it scrolls (section 14).
 ;(() => {
@@ -14,7 +16,8 @@
   } catch {
     DASH = null
   }
-  if (!DASH || !/^https?:$/.test(DASH.protocol) || window.parent === window) return
+  const HOSTED = !DASH && !!me && me.hasAttribute('data-host') && window.top === window.self && !('__dropshelfPins' in window)
+  if (!HOSTED && (!DASH || !/^https?:$/.test(DASH.protocol) || window.parent === window)) return
   const fromDashboard = (origin) => {
     try {
       const u = new URL(origin)
@@ -24,8 +27,13 @@
     }
   }
   let parentOrigin = null
+  let hostedEmit = null
+  let hostedAnchor = null
   const post = (m) => {
-    if (parentOrigin) window.parent.postMessage(m, parentOrigin)
+    if (HOSTED) {
+      const emit = hostedEmit
+      if (emit) queueMicrotask(() => emit(m))
+    } else if (parentOrigin) window.parent.postMessage(m, parentOrigin)
   }
   // ?od-test=1 opens the shadow root so the browser tests can measure pins where they are drawn. A
   // page that sets it learns nothing it could not already read: it hears every od:pins message too.
@@ -75,6 +83,7 @@
     return parts.join(' > ')
   }
 
+  const ours = (el) => el === host || el === hostedAnchor
   function find(p) {
     let el = null
     try {
@@ -82,9 +91,9 @@
     } catch {
       el = null
     }
-    if (el && el !== host && tagOf(el) === p.tag && (!p.text || textOf(el).startsWith(p.text))) return el
+    if (el && !ours(el) && tagOf(el) === p.tag && (!p.text || textOf(el).startsWith(p.text))) return el
     if (p.text) {
-      const same = Array.from(document.getElementsByTagName(p.tag)).filter((c) => c !== host && visible(c) && textOf(c) === p.text)
+      const same = Array.from(document.getElementsByTagName(p.tag)).filter((c) => !ours(c) && visible(c) && textOf(c) === p.text)
       if (same.length === 1) return same[0]
     }
     return null
@@ -150,7 +159,9 @@
   const layer = root.querySelector('.pins')
   const draft = root.querySelector('.draft')
   const attach = () => {
-    if (host.parentNode !== document.documentElement || host.nextSibling) document.documentElement.appendChild(host)
+    const html = document.documentElement
+    const before = hostedAnchor && hostedAnchor.parentNode === html ? hostedAnchor : null
+    if (host.parentNode !== html || host.nextSibling !== before) html.insertBefore(host, before)
   }
   attach()
 
@@ -464,7 +475,7 @@
   // ---- picking a spot: a catcher over the page takes every pointer event (sections 3.2 and 16) ----
   const under = (x, y) => {
     for (const el of document.elementsFromPoint(x, y)) {
-      if (el === host) continue
+      if (ours(el)) continue
       // The server takes tags of letters, digits and hyphens; anything else pins its nearest such ancestor.
       for (let c = el; c; c = c.parentElement) if (TAG.test(tagOf(c))) return c
       return null
@@ -553,7 +564,7 @@
   }
 
   // ---- keys the dashboard cannot hear while focus is in here ----
-  addEventListener('keydown', (e) => {
+  if (!HOSTED) addEventListener('keydown', (e) => {
     if (e.metaKey || e.ctrlKey || e.altKey || e.isComposing) return
     const t = e.composedPath()[0]
     if (t instanceof HTMLElement && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return
@@ -568,7 +579,7 @@
   // names a window of its own, a download, a click with a modifier held and an address that is not a
   // web address are all left as they are. This listens on the window, after the page's own handlers.
   addEventListener('click', (e) => {
-    if (!parentOrigin || e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return
+    if (HOSTED || !parentOrigin || e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return
     const a = e.composedPath().find((n) => n instanceof Element && (n.localName === 'a' || n.localName === 'area') && n.hasAttribute('href'))
     if (!a || a.hasAttribute('download')) return
     const target = (a.getAttribute('target') || '').toLowerCase()
@@ -614,23 +625,20 @@
   addEventListener('hashchange', navigated)
 
   // ---- messages from the dashboard alone (section 6.2) ----
+  const MAX_PINS = 1000
   const pointOf = (pt) => (pt && typeof pt === 'object' && Number.isFinite(pt.x) && Number.isFinite(pt.y) ? { x: clamp(pt.x, 0, 1), y: clamp(pt.y, 0, 1) } : null)
   const coerce = (p) => ({
     id: String(p && p.id), number: Number(p && p.number) | 0, resolved: !!(p && p.resolved),
     selector: String(p && p.selector), tag: String(p && p.tag).toLowerCase(), text: String((p && p.text) || ''),
     point: pointOf(p && p.point),
   })
-  addEventListener('message', (e) => {
-    if (e.source !== window.parent || !fromDashboard(e.origin)) return
-    const m = e.data
-    if (!m || typeof m !== 'object') return
-    parentOrigin = e.origin
+  function handle(m) {
     if (m.type === 'od:hello') {
       post({ type: 'od:ready', path: pageKey(), width: innerWidth, height: document.documentElement.scrollHeight })
     } else if (m.type === 'od:mode') {
       setMode(!!m.on)
     } else if (m.type === 'od:pins') {
-      pins = (Array.isArray(m.pins) ? m.pins : []).slice(0, 1000).map(coerce)
+      pins = (Array.isArray(m.pins) ? m.pins : []).slice(0, MAX_PINS).map(coerce)
       matched.clear()
       lastLocated = ''
       recompute()
@@ -655,5 +663,35 @@
       if (el) el.scrollIntoView({ block: 'center' })
       recompute()
     }
-  })
+  }
+  if (HOSTED) {
+    const connection = {
+      send: (m) => {
+        if (m && typeof m === 'object') handle(m)
+      },
+      path: pageKey,
+      limit: MAX_PINS,
+    }
+    let taken = false
+    Object.defineProperty(window, '__dropshelfPins', {
+      value: Object.freeze({
+        connect: (anchor, emit) => {
+          if (taken || !(anchor instanceof Element) || typeof emit !== 'function') return null
+          taken = true
+          hostedAnchor = anchor
+          hostedEmit = emit
+          attach()
+          return Object.freeze(connection)
+        },
+      }),
+    })
+  } else {
+    addEventListener('message', (e) => {
+      if (e.source !== window.parent || !fromDashboard(e.origin)) return
+      const m = e.data
+      if (!m || typeof m !== 'object') return
+      parentOrigin = e.origin
+      handle(m)
+    })
+  }
 })()
