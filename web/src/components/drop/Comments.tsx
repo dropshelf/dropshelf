@@ -7,6 +7,7 @@ import { ArrowUp, MessageCircle, X } from 'lucide-react'
 import Button from '../ui/Button'
 import { cn } from '../ui/cn'
 import PinGlyph from './PinGlyph'
+import SpotButton from './SpotButton'
 import Tooltip from '../ui/Tooltip'
 import ChangeRequestToggle from './ChangeRequestToggle'
 import CommentCard from './CommentCard'
@@ -28,6 +29,8 @@ export type BoxPin = {
   state: 'off' | 'picking' | 'attached'
   unavailable: string | null
   attachment: { anchor: Anchor; label: string } | null
+  grouping?: boolean
+  editSpots?: () => void
   onClick: () => void
   onClear: () => void
   onPosted: (anchor: Anchor) => void
@@ -159,7 +162,7 @@ export default function Comments({ drop, me, thread, draft, ring, onHover, focus
       </h2>
       {aboveList}
       {/* The box leads the section: new threads land right under it, newest first. */}
-      <form onSubmit={submit} className="space-y-2">
+      <form onSubmit={submit} hidden={boxPin?.grouping} className="space-y-2">
         {/* One box (design-system.html, Comments). Closed, it is one line with only Post at its right
             end; open, Change request and Pin to page show below the text, under a hairline, with Post.
             It opens on focus and stays open while it holds anything to post. */}
@@ -207,7 +210,7 @@ export default function Comments({ drop, me, thread, draft, ring, onHover, focus
                     <span className="sr-only">Pinned to</span> <span className="truncate">{boxPin.attachment.label}</span>
                     <button
                       type="button"
-                      aria-label="Remove the spot"
+                      aria-label={boxPin.attachment.anchor.additional ? 'Remove all spots' : 'Remove the spot'}
                       onClick={() => {
                         boxPin.onClear()
                         box.current?.focus()
@@ -242,6 +245,9 @@ export default function Comments({ drop, me, thread, draft, ring, onHover, focus
                       </button>
                     </Tooltip>
                   )
+                )}
+                {boxPin?.attachment && boxPin.editSpots && (
+                  <SpotButton count={1 + (boxPin.attachment.anchor.additional?.length ?? 0)} onEdit={boxPin.editSpots} disabled={draft.sending} />
                 )}
                 <span className="flex-1" />
               </>

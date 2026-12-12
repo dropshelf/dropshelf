@@ -42,7 +42,7 @@ function from(data: unknown, { source = frame.contentWindow, origin = DROP }: { 
 test('available becomes true on od:ready and false after 2 seconds of silence', () => {
   const r = bridge()
   expect(r.result.current.available).toBeNull()
-  expect(sent).toContainEqual({ type: 'od:hello' })
+  expect(sent).toContainEqual({ type: 'od:hello', groups: true })
   act(() => vi.advanceTimersByTime(750))
   expect(sent.filter((m) => (m as { type: string }).type === 'od:hello').length).toBeGreaterThanOrEqual(3)
   from({ type: 'od:ready', path: '/', width: 900, height: 2000 })
@@ -92,6 +92,38 @@ test('od:picked, od:clicked, od:key, od:navigated and od:located reach the viewe
   expect(r.result.current.located.get('C1')).toEqual({ found: false, visible: false })
 })
 
+test('grouping takes one spot per pick and only sends placement data to the frame', () => {
+  const r = bridge()
+  from({ type: 'od:ready', path: '/' })
+  const picked = vi.fn()
+  act(() => r.result.current.onPicked(picked))
+  const spot = { selector: '#march', tag: 'p', text: 'March' }
+  const other = { selector: '#april', tag: 'p', text: 'April' }
+  const anchor = { ...spot, path: '/' }
+  const at = { left: 10, top: 20 }
+  from({ type: 'od:picked', anchor: { ...anchor, additional: [other] }, at })
+  from({ type: 'od:picked', anchor: { ...anchor, text: 1 }, at })
+  expect(picked).not.toHaveBeenCalled()
+  from({ type: 'od:picked', anchor, at, shift: true })
+  expect(picked).toHaveBeenCalledWith({ anchor, at, shift: true })
+  const privateSpot = { ...other, path: '/', body: 'private', author: 'Bob' }
+  act(() => r.result.current.setMode(true, [anchor, privateSpot]))
+  expect(sent.at(-1)).toEqual({ type: 'od:mode', on: true, group: true, spots: [spot, other] })
+  const pin = { id: 'C1', number: 1, resolved: false, ...spot }
+  act(() => r.result.current.setPins([{ ...pin, additional: [privateSpot] }]))
+  expect(sent.at(-1)).toEqual({ type: 'od:pins', pins: [{ ...pin, additional: [other] }] })
+})
+
+test('a duplicate handshake cannot move a group to another page', () => {
+  const r = bridge()
+  from({ type: 'od:ready', path: '/' })
+  act(() => r.result.current.setMode(true, [{ path: '/', selector: '#a', tag: 'p', text: '' }]))
+  from({ type: 'od:ready', path: '/other' })
+  expect(r.result.current.path).toBe('/')
+  from({ type: 'od:navigated', path: '/other' })
+  expect(r.result.current.path).toBe('/other')
+})
+
 test('a message from another window or another origin is ignored', () => {
   const r = bridge()
   const other = document.createElement('iframe')
@@ -132,7 +164,7 @@ test('a reload re-runs the handshake and sends the mode and pins again', () => {
   sent = []
   act(() => r.result.current.onFrameLoad())
   expect(r.result.current.available).toBeNull()
-  expect(sent).toEqual([{ type: 'od:hello' }])
+  expect(sent).toEqual([{ type: 'od:hello', groups: true }])
   from({ type: 'od:ready', path: '/', width: 900, height: 2000 })
   expect(r.result.current.available).toBe(true)
   expect(sent.slice(1)).toEqual([
@@ -154,6 +186,23 @@ test('a malformed od:picked or od:located is dropped', () => {
   expect(picked).not.toHaveBeenCalled()
   from({ type: 'od:located', results: [null, 7, { id: 'C1', found: true, visible: true }] })
   expect([...r.result.current.located.keys()]).toEqual(['C1'])
+})
+
+test.each([['https://dinner.drop.example.com', '/'], [DROP, '/new']])('a different drop or page gets no cached group on load (%s %s)', (origin, path) => {
+  const ref = { current: frame }
+  const r = renderHook(({ url }) => usePinBridge(ref, url, true), { initialProps: { url: DROP } })
+  act(() => r.result.current.onFrameLoad())
+  from({ type: 'od:ready', path: '/' })
+  const spot = { selector: '#a', tag: 'p', text: 'First drop' }
+  act(() => r.result.current.setPins([{ ...spot, id: 'C1', number: 1, resolved: false, additional: [{ ...spot, selector: '#b' }] }]))
+  vi.mocked(frame.contentWindow!.postMessage).mockImplementation((m) => { sent.push(m) })
+  sent = []
+  r.rerender({ url: origin })
+  act(() => r.result.current.onFrameLoad())
+  from({ type: 'od:ready', path }, { origin })
+  expect(sent).not.toContainEqual(expect.objectContaining({ type: 'od:pins' }))
+  from({ type: 'od:hover', id: 'C1' }, { origin })
+  expect(r.result.current.hovered).toBeNull()
 })
 
 test('available goes back to unknown when the drop changes, until the new frame answers', () => {

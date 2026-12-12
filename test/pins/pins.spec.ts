@@ -14,7 +14,8 @@ declare global {
 
 const DROP = 'http://127.0.0.1:7112'
 
-type Spec = { id: string; number?: number; resolved?: boolean; selector: string; tag: string; text: string; point?: { x: number; y: number } }
+type Spot = { selector: string; tag: string; text: string; point?: { x: number; y: number } }
+type Spec = Spot & { id: string; number?: number; resolved?: boolean; additional?: Spot[] }
 const spec = (s: Spec) => ({ number: 1, resolved: false, ...s })
 
 function withTest(path: string) {
@@ -497,6 +498,137 @@ test("a page the drop frames itself keeps its links: only the dashboard's frame 
 
 const BAR: Spec = { id: 'bar', number: 3, selector: '#chart > div:nth-of-type(3)', tag: 'div', text: 'Mar' }
 const DEEP: Spec = { id: 'deep', number: 4, selector: '#deep', tag: 'p', text: 'Footnote far down the page' }
+const TITLE: Spot = { selector: '#title', tag: 'b', text: 'Sales dashboard', point: { x: 0.2, y: 0.5 } }
+const MARCH: Spot = { selector: BAR.selector, tag: BAR.tag, text: BAR.text, point: { x: 0.5, y: 0.5 } }
+const groupMode = (page: Page, on: boolean, spots: Spot[]) =>
+  page.evaluate((mode) => window.dash.send({ type: 'od:mode', group: true, ...mode }), { on, spots })
+
+test('a viewer without grouping still gets a single pick with Shift held', async ({ page }) => {
+  const frame = await open(page, '/')
+  await page.evaluate(() => {
+    window.dash.send({ type: 'od:hello' })
+    window.dash.mode(true)
+  })
+  const bar = await centre(page, frame, BAR.selector)
+  await page.keyboard.down('Shift')
+  await page.mouse.click(bar.x, bar.y)
+  await page.keyboard.up('Shift')
+  await expect.poll(() => page.evaluate(() => window.dash.picked.length)).toBe(1)
+  await expect(frame.locator('.draft')).toBeVisible()
+  await expect(frame.locator('.catch')).toBeHidden()
+})
+
+test('Shift-click starts a group and further picks wait for the dashboard to toggle the checks', async ({ page }) => {
+  const frame = await open(page, '/')
+  const bar = await centre(page, frame, BAR.selector)
+  const title = await centre(page, frame, '#title')
+  await page.evaluate(() => window.dash.mode(true))
+  await page.keyboard.down('Shift')
+  await page.mouse.click(bar.x, bar.y)
+  await page.keyboard.up('Shift')
+  await page.mouse.click(title.x, title.y)
+  const picks = () => page.evaluate(() => window.dash.picked)
+  await expect.poll(picks).toMatchObject([{ shift: true, anchor: { selector: BAR.selector } }, { anchor: { selector: '#title' } }])
+  expect((await picks())[1]).not.toHaveProperty('shift')
+  await groupMode(page, true, [MARCH, TITLE])
+  const checks = frame.locator('.outline.sel:visible')
+  await expect(checks).toHaveText(['✓', '✓'])
+  await expect(frame.locator('.draft:visible')).toHaveCount(0)
+  await page.mouse.click(bar.x, bar.y)
+  await expect.poll(async () => (await picks())[2]?.anchor.selector).toBe(BAR.selector)
+  await expect(checks).toHaveCount(2)
+  await groupMode(page, true, [TITLE])
+  await expect(checks).toHaveCount(1)
+  const check = (await checks.boundingBox())!
+  const element = (await frame.locator('#title').boundingBox())!
+  for (const key of ['x', 'y', 'width', 'height'] as const) expect(check[key]).toBeCloseTo(element[key], 0)
+  await groupMode(page, true, [])
+  await expect(checks).toHaveCount(0)
+  await page.mouse.click(bar.x, bar.y)
+  await expect.poll(async () => (await picks())[3]?.anchor.selector).toBe(BAR.selector)
+  expect(await frame.evaluate(() => document.body.dataset.clicked)).toBeUndefined()
+})
+
+test('group checks clear the text and stay inside the frame at the top right edge', async ({ page }) => {
+  const frame = await open(page, '/')
+  await groupMode(page, true, [MARCH])
+  const check = frame.locator('.outline.sel .check')
+  await expect(check).toBeVisible()
+  const bar = (await frame.locator(BAR.selector).boundingBox())!
+  const badge = (await check.boundingBox())!
+  expect(badge.x + badge.width / 2).toBeGreaterThan(bar.x + bar.width)
+  expect(badge.y + badge.height / 2).toBeLessThan(bar.y)
+  const viewport = (await page.locator('#f').boundingBox())!
+  await frame.locator(BAR.selector).evaluate((el) => {
+    Object.assign((el as HTMLElement).style, { position: 'absolute', right: '0', margin: '0' })
+    el.scrollIntoView()
+  })
+  await expect.poll(async () => Math.abs((await check.boundingBox())!.y - viewport.y)).toBeLessThan(4)
+  const edge = (await check.boundingBox())!
+  expect(edge.y).toBeGreaterThanOrEqual(viewport.y)
+  expect(edge.x + edge.width).toBeLessThanOrEqual(viewport.x + viewport.width)
+  expect(await frame.evaluate(() => document.documentElement.scrollWidth)).toBe(900)
+})
+
+test('Shift-click from a single or grouped draft picks without dismissing it or activating the page', async ({ page }) => {
+  const frame = await open(page, '/')
+  const bar = await centre(page, frame, BAR.selector)
+  const title = await centre(page, frame, '#title')
+  await page.evaluate(() => window.dash.mode(true))
+  await page.mouse.click(title.x, title.y)
+  await expect(frame.locator('.draft:visible')).toHaveCount(1)
+  await page.evaluate(() => window.dash.track('draft'))
+  for (const count of [1, 2]) {
+    if (count === 2) {
+      await groupMode(page, false, [TITLE, MARCH])
+      await expect(frame.locator('.draft:visible')).toHaveCount(2)
+    }
+    // Focus is in the dashboard's composer when Shift goes down.
+    await page.evaluate(() => document.body.appendChild(document.createElement('textarea')).focus())
+    await page.keyboard.down('Shift')
+    await page.mouse.click(bar.x, bar.y)
+    await page.keyboard.up('Shift')
+    await expect.poll(() => page.evaluate((i) => window.dash.picked[i], count)).toMatchObject({ shift: true, anchor: { selector: BAR.selector } })
+    expect(await page.evaluate(() => window.dash.presses)).toBe(0)
+    expect(await frame.evaluate(() => document.body.dataset.clicked)).toBeUndefined()
+  }
+  await page.evaluate(() => window.dash.mode(false))
+  await expect(frame.locator('.outline.sel:visible')).toHaveCount(0)
+  await frame.locator(BAR.selector).click()
+  await expect.poll(() => frame.evaluate(() => document.body.dataset.clicked)).toBe('1')
+})
+
+test('Shift-clicking a link from a draft adds the spot without opening the link', async ({ page }) => {
+  const frame = await open(page, '/links')
+  await page.evaluate(() => window.dash.mode(true))
+  const from = await centre(page, frame, '#handled')
+  await page.mouse.click(from.x, from.y)
+  await expect(frame.locator('.draft:visible')).toHaveCount(1)
+  await frame.locator('#in').click({ modifiers: ['Shift'] })
+  await expect.poll(() => page.evaluate(() => window.dash.picked[1])).toMatchObject({ shift: true, anchor: { selector: '#in' } })
+  expect(page.context().pages()).toHaveLength(1)
+  expect(frame.url()).toContain('/links')
+})
+
+test.describe('group picker on touch screens', () => {
+  test.use({ hasTouch: true })
+  test('taps pick one spot each, even over an existing marker, until navigation', async ({ page }) => {
+    const frame = await open(page, '/')
+    await pins(page, [BAR])
+    await expect(frame.getByRole('button', { name: 'Comment 3' })).toBeVisible()
+    const at = await middle(page, frame, 'bar')
+    await groupMode(page, true, [TITLE])
+    await expect(frame.locator('.outline.sel:visible')).toHaveCount(1)
+    await page.touchscreen.tap(at.x, at.y)
+    await page.touchscreen.tap(at.x, at.y)
+    await expect.poll(() => page.evaluate(() => window.dash.picked)).toMatchObject([{ anchor: { selector: BAR.selector } }, { anchor: { selector: BAR.selector } }])
+    expect(await page.evaluate(() => window.dash.clicked)).toEqual([])
+    await frame.evaluate(() => { location.hash = '#/next' })
+    await expect(frame.locator('.outline.sel:visible')).toHaveCount(0)
+    await page.touchscreen.tap(at.x, at.y)
+    await expect.poll(() => frame.evaluate(() => document.body.dataset.clicked)).toBe('1')
+  })
+})
 
 /** What a marker looks like where it is drawn: its classes, its box, its ring, and its glyph's transform. */
 function marker(frame: Frame, id: string) {
@@ -693,14 +825,14 @@ type Report = { id: string; rect: Rect | null; inView: boolean }
 const rects = (page: Page) => page.evaluate(() => window.dash.rects as Report[])
 const lastRect = async (page: Page) => (await rects(page)).at(-1) ?? null
 /** The box of a marker, or of the draft pin, measured where it is drawn; null while it is not there. */
-function measured(frame: Frame, id: string) {
-  return frame.evaluate((pinId) => {
+function measured(frame: Frame, id: string, index = 0) {
+  return frame.evaluate(({ pinId, index }) => {
     const host = [...document.documentElement.children].find((c) => c.shadowRoot?.querySelector('.pins'))!
-    const el = host.shadowRoot!.querySelector(pinId === 'draft' ? '.draft' : `.pin[data-id="${pinId}"]`)
+    const el = host.shadowRoot!.querySelectorAll(pinId === 'draft' ? '.draft' : `.pin[data-id="${pinId}"]`)[index]
     if (!el) return null
     const r = el.getBoundingClientRect()
     return { left: r.left, top: r.top, width: r.width, height: r.height }
-  }, id)
+  }, { pinId: id, index })
 }
 const near = (a: Rect | null, b: Rect | null) => !!a && !!b && (['left', 'top', 'width', 'height'] as const).every((k) => Math.abs(a[k] - b[k]) <= 0.5)
 function focusedMarker(frame: Frame) {
@@ -709,6 +841,122 @@ function focusedMarker(frame: Frame) {
     return (host.shadowRoot!.activeElement as HTMLElement | null)?.dataset.id ?? null
   })
 }
+
+test('a restored group tracks an in-view draft marker and can return to a single spot', async ({ page }) => {
+  const frame = await open(page, '/')
+  await groupMode(page, false, [MARCH, { selector: '#deep', tag: 'p', text: '', point: { x: 0, y: 1 } }])
+  await page.evaluate(() => window.dash.track('draft'))
+  await expect(frame.locator('.draft:visible')).toHaveCount(2)
+  await expect.poll(() => lastRect(page)).toMatchObject({ id: 'draft', inView: true })
+  expect(near((await lastRect(page))!.rect, await measured(frame, 'draft'))).toBe(true)
+  await groupMode(page, true, [TITLE])
+  await expect.poll(() => lastRect(page)).toMatchObject({ id: 'draft', rect: null })
+  await groupMode(page, false, [TITLE])
+  await expect(frame.locator('.draft:visible')).toHaveCount(1)
+  await expect.poll(async () => near((await lastRect(page))!.rect, await measured(frame, 'draft'))).toBe(true)
+  await page.evaluate(() => window.dash.mode(false))
+  await expect.poll(() => lastRect(page)).toMatchObject({ id: 'draft', rect: null })
+})
+
+test('a group card follows the hovered or focused marker until a click holds it in place', async ({ page }) => {
+  const frame = await open(page, '/')
+  await pins(page, [{ ...DEEP, point: { x: 0.5, y: 1 }, additional: [TITLE, MARCH] }])
+  const markers = frame.getByRole('button', { name: 'Comment 4' })
+  const tracks = async (index: number) => near((await lastRect(page))?.rect ?? null, await measured(frame, 'deep', index))
+  await markers.nth(1).hover()
+  await expect.poll(() => hover(page)).toBe('deep')
+  await page.evaluate(() => window.dash.track('deep'))
+  await expect.poll(() => tracks(1)).toBe(true)
+  await markers.nth(2).hover()
+  await expect.poll(() => tracks(2)).toBe(true)
+  await page.mouse.move(0, 0)
+  await markers.nth(1).focus()
+  await expect.poll(() => tracks(1)).toBe(true)
+  await page.keyboard.press('Enter')
+  await expect.poll(() => page.evaluate(() => window.dash.clicked)).toEqual([{ id: 'deep', key: true }])
+  await markers.nth(2).hover()
+  await page.evaluate(() => window.dash.track('deep'))
+  await expect.poll(async () => (await rects(page)).length).toBeGreaterThanOrEqual(4)
+  expect(await tracks(1)).toBe(true)
+  await page.evaluate(() => window.dash.track(null))
+  await page.mouse.move(0, 0)
+  await markers.nth(2).hover()
+  await page.evaluate(() => window.dash.track('deep'))
+  await expect.poll(() => tracks(2)).toBe(true)
+})
+
+test('group markers share a number, hover and focus but track and refocus the clicked spot', async ({ page }) => {
+  const frame = await open(page, '/')
+  const group = { ...BAR, additional: [TITLE] }
+  await pins(page, [group])
+  const markers = frame.getByRole('button', { name: 'Comment 3' })
+  await expect(markers).toHaveText(['3', '3'])
+  const title = (await frame.locator('#title').boundingBox())!
+  const second = (await markers.nth(1).boundingBox())!
+  expect(second.x).toBeCloseTo(title.x + 0.2 * title.width, 0)
+  expect(second.y).toBeCloseTo(title.y + 0.5 * title.height, 0)
+  await markers.first().hover()
+  await expect.poll(() => hover(page)).toBe('bar')
+  await expect(frame.locator('.pin.emph')).toHaveCount(2)
+  await page.mouse.move(0, 0)
+  await expect(frame.locator('.pin.emph')).toHaveCount(0)
+  await markers.nth(1).focus()
+  await expect(frame.locator('.pin.emph')).toHaveCount(2)
+  await page.keyboard.press('Enter')
+  await expect.poll(() => page.evaluate(() => window.dash.clicked)).toEqual([{ id: 'bar', key: true }])
+  await page.evaluate(() => window.dash.track('bar'))
+  const tracks = async (index: number) => near((await lastRect(page))?.rect ?? null, await measured(frame, 'bar', index))
+  await expect.poll(() => tracks(1)).toBe(true)
+  await pins(page, [{ ...group, resolved: true }])
+  await expect(frame.locator('.pin.done')).toHaveCount(2)
+  await frame.evaluate(() => scrollTo(0, 60))
+  await page.evaluate(() => {
+    document.body.appendChild(document.createElement('textarea')).focus()
+    window.dash.refocus('bar')
+  })
+  await expect(markers.nth(1)).toBeFocused()
+  expect(await tracks(1)).toBe(true)
+  await markers.first().click()
+  await expect.poll(() => page.evaluate(() => window.dash.clicked)).toEqual([{ id: 'bar', key: true }, { id: 'bar', key: false }])
+  // The dashboard already tracks this comment and therefore need not ask again.
+  await expect.poll(() => tracks(0)).toBe(true)
+})
+
+test('a group with repeated labels keeps just the direct match after a removal', async ({ page }) => {
+  const frame = await open(page, '/')
+  await frame.evaluate(() => {
+    for (const id of ['first', 'second']) {
+      const el = document.createElement('button')
+      el.id = id
+      el.textContent = 'Book'
+      document.body.prepend(el)
+    }
+  })
+  const button = { selector: '#first', tag: 'button', text: 'Book' }
+  await pins(page, [{ ...button, id: 'pair', number: 7, additional: [{ ...button, selector: '#second' }] }])
+  const both = frame.getByRole('button', { name: 'Comment 7' })
+  await expect(both).toHaveCount(2)
+  await frame.locator('#first').evaluate((el) => el.remove())
+  await expect(both).toHaveCount(1)
+})
+
+test('a group reports one location and keeps the remaining marker until every spot is gone', async ({ page }) => {
+  const frame = await open(page, '/')
+  await pins(page, [{ ...BAR, additional: [TITLE] }])
+  const result = (found: boolean, visible: boolean) => [{ id: 'bar', found, visible }]
+  await expect.poll(() => located(page)).toEqual(result(true, true))
+  await page.evaluate(() => window.dash.track('bar'))
+  await expect.poll(() => lastRect(page)).toMatchObject({ id: 'bar', inView: true })
+  await frame.locator(BAR.selector).evaluate((el) => el.remove())
+  await expect(frame.locator('.pin')).toHaveCount(1)
+  expect(await located(page)).toEqual(result(true, true))
+  await expect.poll(async () => near((await lastRect(page))!.rect, await measured(frame, 'bar'))).toBe(true)
+  await frame.evaluate(() => { document.getElementById('title')!.hidden = true })
+  await expect.poll(() => located(page)).toEqual(result(true, false))
+  await frame.evaluate(() => document.getElementById('title')!.remove())
+  await expect.poll(() => located(page)).toEqual(result(false, false))
+  await expect.poll(() => lastRect(page)).toMatchObject({ id: 'bar', rect: null })
+})
 
 test('tracking a posted marker reports its box once, then on change', async ({ page }) => {
   const frame = await open(page, '/')

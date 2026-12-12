@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useComments } from '../../api/queries'
 import type { Comment } from '../../api/types'
 import type { Located, PinSpec } from '../viewer/usePinBridge'
+import { placement } from '../viewer/pinSpots'
 
 /**
  * ThreadPins is what the thread needs from the frame, given only while the viewer can show pins: the
@@ -73,7 +74,10 @@ export function useThread(slug: string, pins: ThreadPins | undefined): Thread {
       withPins
         ? items
             .filter((c) => c.anchor && c.number !== null && c.anchor.path === path && (c.resolved === null || open.has(c.id)))
-            .map((c): PinSpec => ({ id: c.id, number: c.number!, resolved: c.resolved !== null, selector: c.anchor!.selector, tag: c.anchor!.tag, text: c.anchor!.text, point: c.anchor!.point }))
+            .map((c): PinSpec => ({
+              id: c.id, number: c.number!, resolved: c.resolved !== null, ...placement(c.anchor!),
+              ...(c.anchor!.additional ? { additional: c.anchor!.additional.map(placement) } : {}),
+            }))
         : [],
     [withPins, items, path, open],
   )

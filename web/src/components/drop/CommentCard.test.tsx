@@ -41,6 +41,16 @@ function server() {
 
 const noop = () => {}
 
+test('a resolved group keeps its spot count when folded and when opened', async () => {
+  server()
+  const spot = { path: '/', tag: 'p', selector: '#a', text: '' }
+  const anchor = { ...spot, additional: [{ ...spot, selector: '#b' }] }
+  renderApp(<CommentCard comment={{ ...resolved, anchor }} drop={drop('owner')} me={arman} highlight={false} onReply={noop} pin={{ number: 4, gone: false, onShow: noop }} />)
+  expect(screen.getByText('2 spots')).toBeVisible()
+  await userEvent.click(screen.getByRole('button', { name: /Open resolved comment/ }))
+  expect(screen.getByRole('button', { name: 'Show #4 on the page, 2 spots' })).toBeVisible()
+})
+
 test("a top-level comment shows its number beside the author, and a reply none", () => {
   server()
   renderApp(<CommentCard comment={open} drop={drop(null)} me={kari} highlight={false} onReply={noop} />)

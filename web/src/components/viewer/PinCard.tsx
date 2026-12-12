@@ -119,6 +119,7 @@ export default function PinCard({ comment: c, drop, me, draft, focusReply, settl
             <span className={`inline-flex h-5 shrink-0 items-center gap-1 font-mono text-xs leading-none font-semibold ${isResolved ? 'text-text-muted' : 'text-accent-text'}`}>
               #{c.number}
               <PinGlyph filled mark="none" className="size-4 shrink-0" />
+              {!!c.anchor?.additional?.length && <span className="font-sans font-medium">{c.anchor.additional.length + 1} spots</span>}
             </span>
           )}
           <Byline comment={c} me={me} />

@@ -46,6 +46,18 @@ function mount(pins: ThreadPins | undefined) {
   return { thread: () => got.thread!, with: (p: ThreadPins | undefined) => view.rerender(<Probe p={p} />) }
 }
 
+test('grouping sends one comment number with two placements and one focus action', async () => {
+  const group = { ...here, anchor: { ...here.anchor!, additional: [at('/', '#b')] } }
+  server([group])
+  const pins = framePins('/')
+  const t = mount(pins)
+  await vi.waitFor(() => expect(pins.setPins).toHaveBeenLastCalledWith([
+    { ...spec(group), additional: [{ selector: '#b', tag: 'p', text: 'A' }] },
+  ]))
+  t.thread().pinOf(group)?.onShow?.()
+  expect(pins.focus).toHaveBeenCalledWith(group.id)
+})
+
 test('sends the frame the pins of its page, unresolved always and resolved only while open', async () => {
   server([here, elsewhere, done, plain])
   const pins = framePins('/')

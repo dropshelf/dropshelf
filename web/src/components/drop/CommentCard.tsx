@@ -267,6 +267,8 @@ export default function CommentCard({ comment: c, drop, me, highlight, highlight
   // A top-level comment's number on the drop, the one people, pins, the CLI and agents use (#4); a
   // reply has none. A pinned one is teal with the filled pin after it, as big as the avatar, and the
   // two are one link to the pin on the page; muted once resolved.
+  const count = c.anchor?.additional?.length ? `${c.anchor.additional.length + 1} spots` : null
+  const spots = count && <span className="font-sans font-medium">{count}</span>
   const number = () => {
     if (c.number === null) return null
     const plain = 'inline-flex h-5 shrink-0 items-center gap-1 font-mono text-xs leading-none'
@@ -277,15 +279,16 @@ export default function CommentCard({ comment: c, drop, me, highlight, highlight
     // whole in the tooltip and the name.
     const where = pin.page !== undefined && <span className="font-sans font-medium whitespace-nowrap">· {pageLabel(pin.page)}</span>
     return pin.onShow ? (
-      <Tooltip label={pin.page !== undefined ? `Show on ${pin.page}` : 'Show on the page'}>
+      <Tooltip label={`Show${count ? ' ' + count : ''} on ${pin.page ?? 'the page'}`}>
         <button
           type="button"
-          aria-label={pin.page !== undefined ? `Show #${c.number} on ${pin.page}` : `Show #${c.number} on the page`}
+          aria-label={`Show #${c.number} on ${pin.page ?? 'the page'}${count ? ', ' + count : ''}`}
           onClick={pin.onShow}
           className={cn(plain, tone, '-ml-[3px] rounded-sm px-[3px] font-semibold transition-colors duration-[120ms] hover:bg-accent-soft focus-ring')}
         >
           #{c.number}
           {glyph}
+          {spots}
           {where}
         </button>
       </Tooltip>
@@ -295,6 +298,7 @@ export default function CommentCard({ comment: c, drop, me, highlight, highlight
         <span role="img" aria-label={isResolved ? 'Pinned, resolved' : 'Pinned'} className="inline-flex">
           {glyph}
         </span>
+        {spots}
         {where}
       </span>
     )
@@ -379,6 +383,7 @@ export default function CommentCard({ comment: c, drop, me, highlight, highlight
                 #{c.number}
                 {/* Decorative here: the open card names its pin. */}
                 {pin && <PinGlyph filled mark="none" className="size-3.5 shrink-0" />}
+                {spots}
               </span>
             )}{' '}
             <CircleCheck aria-hidden="true" className="size-3.5 shrink-0 text-success" />
@@ -404,11 +409,11 @@ export default function CommentCard({ comment: c, drop, me, highlight, highlight
       className="group/cm relative rounded-md px-2 py-3.5 text-label transition-colors duration-200 data-[highlight=true]:bg-accent-soft [li+&]:shadow-[0_-1px_0_var(--line)] data-[highlight=true]:shadow-none"
     >
       <div className="group/main">
-        <div className="flex min-w-0 items-center gap-[7px]">
+        <div className={cn('flex min-w-0 items-center gap-[7px]', count && '[@media(hover:none)]:flex-wrap')}>
           {number()}
           <Byline comment={c} me={me} />
           {/* The pill and the bar share the row's right end: the bar floats over the pill while it shows. */}
-          <div className="relative ml-auto flex shrink-0 items-center gap-1 self-stretch">
+          <div className={cn('relative ml-auto flex shrink-0 items-center gap-1 self-stretch', count && '[@media(hover:none)]:max-w-full [@media(hover:none)]:flex-wrap')}>
             {c.changeRequest && (
               <Badge tone={isResolved ? 'success' : 'warning'} className={cn('h-5', editing !== c.id && pillHides)}>
                 {isResolved ? 'Resolved' : 'Change request'}
@@ -438,7 +443,7 @@ export default function CommentCard({ comment: c, drop, me, highlight, highlight
           <p className="mt-1.5 flex items-center gap-1.5 text-xs text-text-muted">
             {/* The app's own pin, outlined and faint: the comment was pinned, but its spot is gone. */}
             <PinGlyph mark="none" className="size-3.5 shrink-0 text-faint" />
-            Its spot is no longer on the page.
+            {c.anchor?.additional?.length ? 'Its spots are no longer on the page.' : 'Its spot is no longer on the page.'}
           </p>
         )}
         {reactions(c)}

@@ -3,6 +3,7 @@ import { useId, useLayoutEffect, useRef, type FormEvent, type ReactNode } from '
 import type { Anchor } from '../../api/types'
 import { detailOf } from '../../api/client'
 import ChangeRequestToggle from '../drop/ChangeRequestToggle'
+import SpotButton from '../drop/SpotButton'
 import { useCommentFields } from '../drop/CommentFields'
 import type { CommentDraft } from '../drop/useCommentDraft'
 import Button from '../ui/Button'
@@ -11,7 +12,7 @@ import Tooltip from '../ui/Tooltip'
 /**
  * PinBox is the comment box beside a spot picked on the page. It writes the same draft as the
  * panel's box, so what is typed in one is in the other: the text with its @ list, and the change
- * request toggle. It has no pin icon, since the spot is already chosen. Send and Cancel are icon
+ * request toggle. The spot button returns to the page to adjust the selection. Send and Cancel are icon
  * buttons, the arrow the panel's box posts with and a cross.
  *
  * Send posts the draft with the spot; when the post lands the draft is cleared and onPosted hears
@@ -23,7 +24,7 @@ import Tooltip from '../ui/Tooltip'
  * It is a dialog without a focus trap: it takes the focus when it opens, and gives it back to where
  * it was when it goes.
  */
-export default function PinBox({ slug, draft, spot, settling, onCancel, onPosted }: {
+export default function PinBox({ slug, draft, spot, settling, onCancel, onPosted, onEditSpots }: {
   slug: string
   draft: CommentDraft
   spot: { anchor: Anchor; label: string }
@@ -32,6 +33,7 @@ export default function PinBox({ slug, draft, spot, settling, onCancel, onPosted
   onCancel: () => void
   /** The post landed, with the spot it carried. */
   onPosted: (anchor: Anchor) => void
+  onEditSpots?: () => void
 }): ReactNode {
   const id = useId()
   const box = useRef<HTMLTextAreaElement>(null)
@@ -92,6 +94,7 @@ export default function PinBox({ slug, draft, spot, settling, onCancel, onPosted
         </div>
         <div className="flex items-center gap-1.5 px-1.5 pt-1.5 pb-1.5 shadow-[inset_0_1px_0_var(--line)]">
           <ChangeRequestToggle pressed={draft.changeRequest} onToggle={() => draft.setChangeRequest(!draft.changeRequest)} />
+          {onEditSpots && <SpotButton count={1 + (spot.anchor.additional?.length ?? 0)} onEdit={onEditSpots} disabled={draft.sending} showCount />}
           <span className="flex-1" />
           <Tooltip label="Cancel">
             <Button type="button" variant="ghost" size="icon-sm" aria-label="Cancel" onClick={onCancel}>
