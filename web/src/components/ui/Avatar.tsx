@@ -11,6 +11,8 @@ const sizes = { 16: 'size-4 text-[7px]', 18: 'size-[18px] text-[8px]', 20: 'size
  * answers 404 when nothing was uploaded and so falls back to initials, else initials. alt is empty on
  * purpose: the name is always beside the picture, and a picture that repeats it is one more thing for
  * a screen reader to read out. The initials sit on the member's own colour (hueOf).
+ * Their line is as tall as their letters: the line height of the text around a small circle is
+ * taller than the circle, and would push them below its middle.
  *
  * 96 is the profile's size, and it is 80 under 640px, where the profile stacks the picture above the
  * name.
@@ -23,7 +25,7 @@ export default function Avatar({ name, email, src, userId, size = 24, className 
     return <img src={url} alt="" onError={() => setBroken(url)} className={cn(box, 'object-cover')} />
   }
   return (
-    <span aria-hidden="true" style={{ background: hueOf(email || name) }} className={cn(box, 'font-semibold text-white')}>
+    <span aria-hidden="true" style={{ background: hueOf(email || name) }} className={cn(box, 'leading-none font-semibold text-white')}>
       {initialsOf(name, email)}
     </span>
   )

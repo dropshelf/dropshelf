@@ -22,3 +22,12 @@ test('else initials, from the name or the email', () => {
   render(<Avatar name="" email="carol@example.com" />)
   expect(screen.getByText('CA')).toHaveAttribute('aria-hidden', 'true')
 })
+
+test('the initials are one line no taller than their letters, so a small circle in taller text still has them in its middle', () => {
+  render(
+    <p className="leading-5">
+      <Avatar name="" email="user@example.com" size={16} />
+    </p>,
+  )
+  expect(screen.getByText('US')).toHaveClass('leading-none')
+})
