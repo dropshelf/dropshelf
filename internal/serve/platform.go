@@ -56,6 +56,10 @@ type PlatformConfig struct {
 	Defaults                      limits.Defaults
 	UploadTimeout                 time.Duration
 	SpoolDir                      string
+	// The comments widget on a drop's own address: the switch, and how many comment writes one member
+	// may make per minute (platform.comments).
+	CommentsEnabled                 bool
+	CommentWritesPerMinutePerMember int
 }
 
 // Platform serves every route under PlatformPrefix that needs a credential: the identity routes and
@@ -83,6 +87,10 @@ type Platform struct {
 	// is connectors off and the route answers 404. Runner stands in for it in tests.
 	Connectors *connector.Runtime
 	Runner     ConnectorRunner
+	// Comments is the comment operations of the control plane, which the comments routes hand each
+	// request to once the drop host has decided who the visitor is and which drop this is; nil, with
+	// Cfg.CommentsEnabled off, is the routes answering 404. internal/server fills it from the API.
+	Comments *CommentOps
 	// Metrics counts writes and the refusals an operator watches (design section 8.2); nil counts
 	// nothing.
 	Metrics PlatformMetrics
@@ -91,6 +99,8 @@ type Platform struct {
 	scheme       string
 	limiter      *writeLimiter
 	assetLimiter *writeLimiter
+	// commentLimiter is the comment writes' own rate, apart from the database's.
+	commentLimiter *writeLimiter
 	// uploadSlots bounds this replica's uploads in flight; inFlight counts each member's, by drop.
 	uploadSlots chan struct{}
 	inFlightMu  sync.Mutex
@@ -138,6 +148,7 @@ func NewPlatform(cfg PlatformConfig, st store.Store, now func() time.Time, log *
 	}
 	p.limiter = newWriteLimiter(cfg.WritesPerMinutePerMember, now)
 	p.assetLimiter = newWriteLimiter(cfg.AssetWritesPerMinutePerMember, now)
+	p.commentLimiter = newWriteLimiter(cfg.CommentWritesPerMinutePerMember, now)
 	p.uploadSlots = make(chan struct{}, maxUploadsPerReplica)
 	p.inFlight = map[string]int{}
 	// The database's default byte cap is the instance's one, whoever built the config.
@@ -166,6 +177,7 @@ func NewPlatform(cfg PlatformConfig, st store.Store, now func() time.Time, log *
 	p.mux.HandleFunc("DELETE /_dropshelf/assets/{id}", p.assets(p.deleteAsset))
 	p.mux.HandleFunc("GET /_dropshelf/limits", p.limitsRoute)
 	p.mux.HandleFunc("GET /_dropshelf/connect/{source}/{query}", p.connect)
+	p.addCommentRoutes()
 	p.mux.HandleFunc("/_dropshelf/", func(w http.ResponseWriter, r *http.Request) {
 		WriteProblem(w, r, http.StatusNotFound, "Not found", "")
 	})
@@ -193,6 +205,12 @@ var routeLabels = map[string]string{
 	"DELETE /_dropshelf/assets/{id}":           "platform.assets.delete",
 }
 
+func init() {
+	for pattern, label := range commentRouteLabels {
+		routeLabels[pattern] = label
+	}
+}
+
 // RouteLabel is the drop host's metrics route: the constant drop for every static request, and one
 // of a bounded set of names for a platform route. Drop hosts serve arbitrary paths, so anything
 // derived from the URL would grow a histogram per file and never shrink; the server hands this to
@@ -203,6 +221,9 @@ func RouteLabel(r *http.Request) string {
 	}
 	if r.URL.Path == AccessRequestPath {
 		return "platform.access_request" // answered before the mux too
+	}
+	if r.URL.Path == CommentsScriptPath {
+		return "platform.comments_script" // and so is the comments widget's script
 	}
 	if strings.HasPrefix(r.URL.Path, FontsPrefix) {
 		return "platform.fonts" // and so are the fonts

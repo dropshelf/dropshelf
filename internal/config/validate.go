@@ -293,6 +293,9 @@ func Validate(c *Config) error {
 	if assets.WritesPerMinutePerMember < 1 {
 		ve.add("platform.assets.writesPerMinutePerMember must be at least 1")
 	}
+	if c.Platform.Comments.WritesPerMinutePerMember < 1 {
+		ve.add("platform.comments.writesPerMinutePerMember must be at least 1")
+	}
 	if assets.Enabled && c.Server.Timeouts.Upload.D() <= 0 {
 		// It is the one deadline on a file's body: without it a trickled body holds its reservation
 		// for as long as the connection lives.

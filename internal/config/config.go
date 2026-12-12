@@ -410,6 +410,23 @@ type PlatformConfig struct {
 	// Uploaded assets: files a drop's visitors upload, served from the drop's own address. Every limit
 	// is checked at startup even while it is off.
 	Assets PlatformAssetsConfig `yaml:"assets"`
+	// The comments widget: a button on every page of a drop's own address that opens the drop's
+	// comments, replies and change requests in place, for a visitor who opens the drop directly rather
+	// than in the dashboard.
+	Comments PlatformCommentsConfig `yaml:"comments"`
+}
+
+// PlatformCommentsConfig is the comments widget on a drop's own address. It reads and writes the
+// same comments the dashboard does, under the same visibility and moderation rules.
+type PlatformCommentsConfig struct {
+	// Whether a drop's HTML pages, opened directly in a browser tab, carry a comments button, and
+	// every drop host serves `/_dropshelf/comments`. While it is off those routes answer 404 and no
+	// page is changed. A page shown in the dashboard's viewer never gets the button, which has its own
+	// panel.
+	Enabled bool `yaml:"enabled"`
+	// How many comment writes, counting posts, edits, deletes, resolutions and reactions together,
+	// one member may make per minute on one replica.
+	WritesPerMinutePerMember int `yaml:"writesPerMinutePerMember"`
 }
 
 // PlatformAssetsConfig is uploaded assets (design 2026-10-04 section 14). Every limit is validated whether
@@ -614,7 +631,8 @@ func Default() *Config {
 			MaxSubscribersPerDrop: 500, MaxSubscribersPerMember: 20, MaxSubscribers: 5000,
 			Heartbeat: Duration(25 * time.Second), ReplayBufferBytes: Bytes(32 << 20), SubscriberQueue: 256,
 		},
-			Assets: PlatformAssetsConfig{MaxFileBytes: Bytes(25 << 20), MaxBytesPerDrop: Bytes(500 << 20), WritesPerMinutePerMember: 30}},
+			Assets:   PlatformAssetsConfig{MaxFileBytes: Bytes(25 << 20), MaxBytesPerDrop: Bytes(500 << 20), WritesPerMinutePerMember: 30},
+			Comments: PlatformCommentsConfig{WritesPerMinutePerMember: 30}},
 		Connectors: ConnectorsConfig{CacheBytes: Bytes(64 << 20), RunsPerMinutePerDrop: 120, Defaults: ConnectorDefaults{
 			Cache: Duration(15 * time.Minute), MinCache: Duration(time.Minute), Timeout: Duration(30 * time.Second),
 			MaxRows: 10000, MaxConcurrent: 4, MaxBytes: Bytes(5 << 20)}},

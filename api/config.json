@@ -105,6 +105,10 @@
       "description": "Uploaded assets: files a drop's visitors upload, served from the drop's own address. Every limit is checked at startup even while it is off."
     },
     {
+      "key": "platform.comments",
+      "description": "The comments widget: a button on every page of a drop's own address that opens the drop's comments, replies and change requests in place, for a visitor who opens the drop directly rather than in the dashboard."
+    },
+    {
       "key": "connectors",
       "description": "Connectors, which let a drop read company data through a source an admin connects. Off until switched on."
     },
@@ -853,6 +857,20 @@
       "type": "integer",
       "default": 30,
       "description": "How many asset uploads and deletes, counted together, one member may make per minute."
+    },
+    {
+      "key": "platform.comments.enabled",
+      "env": "DROPSHELF_PLATFORM_COMMENTS_ENABLED",
+      "type": "boolean",
+      "default": false,
+      "description": "Whether a drop's HTML pages, opened directly in a browser tab, carry a comments button, and every drop host serves `/_dropshelf/comments`. While it is off those routes answer 404 and no page is changed. A page shown in the dashboard's viewer never gets the button, which has its own panel."
+    },
+    {
+      "key": "platform.comments.writesPerMinutePerMember",
+      "env": "DROPSHELF_PLATFORM_COMMENTS_WRITES_PER_MINUTE_PER_MEMBER",
+      "type": "integer",
+      "default": 30,
+      "description": "How many comment writes, counting posts, edits, deletes, resolutions and reactions together, one member may make per minute on one replica."
     },
     {
       "key": "connectors.enabled",

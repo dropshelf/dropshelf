@@ -88,6 +88,28 @@ Pins work on the published version, not while you preview another one. When a ne
 each pin finds its element again, and a comment whose element is gone says so. Pins of resolved
 change requests are hidden until you open the comment.
 
+## Comment on the drop's own address
+
+When your operator has turned on [comments on a drop's own
+address](/docs/self-host/configure/features#comments-on-a-drops-own-address), a page you open
+directly, in its own tab rather than in the dashboard, has a **Comments** button in its bottom right
+corner. The number on the button counts the drop's open change requests, and the whole of its
+comments when there are none. Select it to read the thread, post a comment, tick **Change request**
+to ask for a fix, reply, resolve or reopen a change request, and delete your own comment. The same
+rules apply as in the dashboard: only the comment's author, the drop's owner, an editor or an admin
+resolves a change request, and only the author or an admin deletes.
+
+To pin a comment to a spot on the page you are looking at:
+
+1. Select **Pin to page** in the comment box. The page shows **Click the part you mean · Esc to
+   stop**, and nothing on it reacts to clicks while you pick.
+2. Select the part of the page you mean. The comment box keeps the spot you chose.
+3. Write the comment and select **Post**.
+
+Press **Esc** while picking to stop without choosing a spot. The comment is the same native comment
+the dashboard shows: it carries the same pin, with its number, in the dashboard's viewer, and the
+spot is stored on the page you pinned it on. A reply cannot be pinned.
+
 ## Comment from the CLI
 
 The `dropshelf` CLI posts a comment on the drop its folder is linked to. Add `--change-request` to

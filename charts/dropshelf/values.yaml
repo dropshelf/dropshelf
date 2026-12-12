@@ -62,7 +62,8 @@ replicaCount: 2
 # admits, guests included.
 #
 # platform: the APIs a drop's page can use on its own host, all off by default. db is the drop
-# database with realtime sync; assets lets a drop's visitors upload files. Uploads spool to
+# database with realtime sync; assets lets a drop's visitors upload files; comments puts a comments
+# button on every HTML page opened directly. Uploads spool to
 # server.spoolDir before they are stored, so volumes.spool needs room for them too: up to sixteen in
 # flight per replica, each as large as the largest file any drop may take. With ingress.className
 # nginx, keep that size under ingress.nginx.proxyBodySize.
@@ -118,6 +119,9 @@ config:
   #     enabled: true
   #     maxFileBytes: 25MB
   #     maxBytesPerDrop: 500MB
+  #     writesPerMinutePerMember: 30
+  #   comments:
+  #     enabled: true
   #     writesPerMinutePerMember: 30
   # connectors:
   #   enabled: true

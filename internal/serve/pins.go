@@ -104,7 +104,11 @@ func utf16(page []byte) bool {
 // one named in a comment, a script or a style. Without one it goes after a leading byte-order mark and
 // doctype, or at the start. Every other byte is left as it was.
 func injectPins(page []byte, dashboard string) []byte {
-	tag := `<script src="` + PinsPath + `" data-dashboard="` + html.EscapeString(dashboard) + `" defer></script>`
+	return injectTag(page, `<script src="`+PinsPath+`" data-dashboard="`+html.EscapeString(dashboard)+`" defer></script>`)
+}
+
+// injectTag adds tag where injectPins puts its own: see there for the rules.
+func injectTag(page []byte, tag string) []byte {
 	at := 0
 	// The window is searched with comments, scripts and styles blanked out, byte for byte, so an index
 	// found in it is an index in the page.
@@ -133,15 +137,23 @@ func injectPins(page []byte, dashboard string) []byte {
 }
 
 // servePinned answers a framed HTML request with the script added, and reports whether it answered.
-// The page has an ETag of its own, so a conditional request never brings back the other copy, and it
-// is always sent whole: a byte range of a page that has grown would cut it in the wrong place. Headers
-// set by the caller (type, cache, preview, Vary) stay.
 func (h *Handler) servePinned(w http.ResponseWriter, r *http.Request, key string, e deploy.FileEntry, etag string) bool {
 	origin := dashboardOrigin(h.cfg.DashboardURL)
-	if e.Size > pinsMaxHTMLBytes || origin == "" {
+	if origin == "" {
 		return false
 	}
-	pinned := strings.TrimSuffix(etag, `"`) + "-p" + pinsVersion + `"`
+	return h.serveInjected(w, r, key, e, etag, "-p"+pinsVersion, func(page []byte) []byte { return injectPins(page, origin) })
+}
+
+// serveInjected answers an HTML request with inject applied to the page, and reports whether it
+// answered. The injected copy has an ETag of its own, the page's with suffix, so a conditional request
+// never brings back the other copy, and it is always sent whole: a byte range of a page that has grown
+// would cut it in the wrong place. Headers set by the caller (type, cache, preview, Vary) stay.
+func (h *Handler) serveInjected(w http.ResponseWriter, r *http.Request, key string, e deploy.FileEntry, etag, suffix string, inject func([]byte) []byte) bool {
+	if e.Size > pinsMaxHTMLBytes {
+		return false
+	}
+	pinned := strings.TrimSuffix(etag, `"`) + suffix + `"`
 	if etagMatches(r.Header.Get("If-None-Match"), pinned) {
 		w.Header().Set("ETag", pinned)
 		w.WriteHeader(http.StatusNotModified)
@@ -160,7 +172,7 @@ func (h *Handler) servePinned(w http.ResponseWriter, r *http.Request, key string
 		}
 	} else {
 		w.Header().Set("ETag", pinned)
-		body = injectPins(body, origin)
+		body = inject(body)
 	}
 	w.Header().Set("Content-Length", strconv.Itoa(len(body)))
 	w.WriteHeader(http.StatusOK)
