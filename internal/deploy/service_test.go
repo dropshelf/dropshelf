@@ -295,7 +295,7 @@ func TestCreateGeneratesSlugAndParsesRetention(t *testing.T) {
 	require.ErrorIs(t, err, slug.ErrReserved)
 }
 
-func TestDemoRefreshCannotPublishAcrossAnOwnershipTransfer(t *testing.T) {
+func TestDemoLinkRepairCannotPublishAcrossAnOwnershipTransfer(t *testing.T) {
 	e := newEnv(t, 4)
 	ctx := context.Background()
 	first, err := e.create(t, e.user, "demo-quiz", "30d", zfile{name: "index.html", body: "v1"})

@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -240,7 +241,7 @@ func TestDemoInstallIsOnceUnlessAskedAgain(t *testing.T) {
 	requireSalesSkipped(t, rep, "connectors not enabled")
 }
 
-func TestDemoRefreshPreservesDataAndLeavesMemberVersionsAlone(t *testing.T) {
+func TestDemoInstallAgainPreservesChangedSitesAndSkipsMemberVersions(t *testing.T) {
 	ctx := context.Background()
 	cfg := demoConfig(t, true)
 	code, rep, errs := installDemos(t, cfg)
@@ -256,70 +257,40 @@ func TestDemoRefreshPreservesDataAndLeavesMemberVersionsAlone(t *testing.T) {
 		require.NoError(t, err)
 		return drop
 	}
-	// A previous installer published no starter. An editor has separately
-	// replaced the map, and the quiz has a new owner.
-	old, err := (demos.Site{"index.html": []byte("old site")}).Zip()
-	require.NoError(t, err)
+	// A changed page must block a link repair even when the filenames match.
 	publish := func(slug, source string) string {
+		t.Helper()
+		i := slices.IndexFunc(demos.All, func(d demos.Demo) bool { return d.Slug == slug })
+		require.NotEqual(t, -1, i)
+		site, err := demos.Build(demos.All[i], demos.Links{})
+		require.NoError(t, err)
+		site["index.html"] = []byte("changed page")
+		body, err := site.Zip()
+		require.NoError(t, err)
 		res, err := svc.Redeploy(ctx, get(slug), deploy.Request{Principal: auth.Principal{UserID: rep.User},
-			Body: bytes.NewReader(old), ContentLength: int64(len(old)), Source: source})
+			Body: bytes.NewReader(body), ContentLength: int64(len(body)), Source: source})
 		require.NoError(t, err)
 		svc.Wait()
 		require.Equal(t, res.Deploy.ID, *get(slug).CurrentDeployID)
 		return res.Deploy.ID
 	}
-	previous := publish("demo-photo-wall", "demo")
-	publish("demo-all-hands", "demo")
-	publish("demo-welcome", "demo")
-	custom := publish("demo-map", "web")
+	changed := publish("demo-map", "demo")
+	custom := publish("demo-year", "web")
 	other := &store.User{ID: "member", Email: "member@example.com", Name: "Sarah", CreatedAt: time.Now(), LastLoginAt: time.Now()}
 	require.NoError(t, st.Users().Create(ctx, other))
 	quiz := get("demo-quiz")
 	require.NoError(t, st.Drops().SetOwner(ctx, quiz.ID, other.ID, time.Now()))
-	require.Zero(t, run([]string{"rm", "demo-lunch", "--yes", "--config", cfg}, &bytes.Buffer{}, &bytes.Buffer{}))
-	wall := get("demo-photo-wall")
-	owner := store.Actor{UserID: rep.User, Editor: true}
-	doc, err := st.Docs().Patch(ctx, wall.ID, "board", "title", []byte(`{"title":"Sarah's board"}`), owner, time.Now(), store.DocLimits{MaxDocBytes: 1 << 20, MaxBytesPerDrop: 1 << 30, MaxDocsPerDrop: 1000, MaxDocsPerMember: 1000, MaxCollectionsPerDrop: 100})
-	require.NoError(t, err)
 
-	code, _, errs = installDemos(t, cfg)
+	code, rep, errs = installDemos(t, cfg, "--again")
 	require.Zero(t, code, errs)
-	require.Equal(t, previous, *get("demo-photo-wall").CurrentDeployID)
-	// A failed upgrade of a legacy site must leave the old gallery live.
-	limited := filepath.Join(filepath.Dir(cfg), "limited.yaml")
-	data, err := os.ReadFile(cfg)
-	require.NoError(t, err)
-	require.NoError(t, os.WriteFile(limited, append(data, []byte("\ndeploy: { maxZipBytes: 100 }\n")...), 0o600))
-	code, rep, errs = installDemos(t, limited, "--refresh")
-	require.Equal(t, 1, code, errs)
-	require.Equal(t, "failed", rep.line(t, "demo-all-hands").Status)
-	require.Equal(t, "skipped", rep.line(t, "demo-welcome").Status)
-	require.Equal(t, "old site", demoFile(t, cfg, st, "demo-welcome", "index.html"))
-	code, rep, errs = installDemos(t, cfg, "--refresh")
-	require.Zero(t, code, errs)
-	for _, slug := range []string{"demo-photo-wall", "demo-all-hands", "demo-welcome"} {
-		require.Equal(t, "refreshed", rep.line(t, slug).Status, slug)
-		require.NotEmpty(t, demoFile(t, cfg, st, slug, "starter.zip"))
-	}
-	require.Equal(t, wall.ID, get("demo-photo-wall").ID)
-	kept, err := st.Docs().Get(ctx, wall.ID, "board", "title")
-	require.NoError(t, err)
-	require.Equal(t, doc.Data, kept.Data)
-	dep, err := st.Deploys().Get(ctx, previous)
-	require.NoError(t, err)
-	require.Equal(t, store.DeploySuperseded, dep.Status)
-	require.Equal(t, custom, *get("demo-map").CurrentDeployID)
+	require.Equal(t, "repaired", rep.line(t, "demo-welcome").Status)
+	require.Equal(t, changed, *get("demo-map").CurrentDeployID)
+	require.Equal(t, custom, *get("demo-year").CurrentDeployID)
 	require.Equal(t, quiz.CurrentDeployID, get("demo-quiz").CurrentDeployID)
-	_, err = st.Drops().GetBySlug(ctx, "demo-lunch")
-	require.ErrorIs(t, err, store.ErrNotFound)
-	for _, slug := range []string{"demo-map", "demo-quiz", "demo-lunch"} {
-		require.NotContains(t, demoFile(t, cfg, st, "demo-welcome", "links.js"), slug+".")
-	}
-	code, rep, errs = installDemos(t, cfg, "--refresh")
-	require.Zero(t, code, errs)
-	for _, line := range rep.Drops {
-		require.Equal(t, "skipped", line.Status, line.Slug)
-	}
+	links := demoFile(t, cfg, st, "demo-welcome", "links.js")
+	require.Contains(t, links, "demo-map.")
+	require.NotContains(t, links, "demo-year.")
+	require.NotContains(t, links, "demo-quiz.")
 }
 
 func TestDemoInstallSkipsTheDatabaseDemoWhenTheSwitchIsOff(t *testing.T) {
@@ -561,7 +532,7 @@ func TestDemoInstallAgainLinksANewlyEnabledTracker(t *testing.T) {
 	require.Zero(t, code, errs)
 	require.Equal(t, "installed", rep.line(t, "demo-issues").Status)
 	for _, slug := range []string{"demo-welcome", "demo-incident"} {
-		require.Equal(t, "refreshed", rep.line(t, slug).Status)
+		require.Equal(t, "repaired", rep.line(t, slug).Status)
 		require.Contains(t, demoFile(t, cfg, st, slug, "links.js"), "demo-issues.")
 	}
 	require.Contains(t, demoFile(t, cfg, st, "demo-welcome", "prompts.json"), `"issues":`)
@@ -569,7 +540,7 @@ func TestDemoInstallAgainLinksANewlyEnabledTracker(t *testing.T) {
 
 	// An operator in a server pod does not need the install Job's setup URL.
 	t.Setenv(demoTrackerEnv, "")
-	code, rep, errs = installDemos(t, cfg, "--refresh")
+	code, rep, errs = installDemos(t, cfg, "--again")
 	require.Zero(t, code, errs)
 	require.Equal(t, "already installed", rep.line(t, "demo-issues").Reason)
 	require.Contains(t, demoFile(t, cfg, st, "demo-welcome", "links.js"), "demo-issues.")
@@ -595,7 +566,7 @@ func TestDemoInstallWaitsForFailedExamplesBeforePublishingWelcome(t *testing.T) 
 	t.Setenv(demoTrackerEnv, hs.URL+trackerPath)
 	code, rep, errs = installDemos(t, cfg)
 	require.Equal(t, 0, code, errs)
-	require.Equal(t, "refreshed", rep.line(t, "demo-quiz").Status)
+	require.Equal(t, "repaired", rep.line(t, "demo-quiz").Status)
 	require.Equal(t, "installed", rep.line(t, "demo-issues").Status)
 	require.Equal(t, "installed", rep.line(t, "demo-welcome").Status)
 	require.Contains(t, demoFile(t, cfg, st, "demo-incident", "links.js"), "demo-issues.")

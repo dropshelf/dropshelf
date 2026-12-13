@@ -257,33 +257,6 @@ A deleted drop's address answers `404` within 5 seconds on every replica. A shor
 the new expiry date in **Admin > Drops**. The event log has an `admin.force_delete` or a
 `drop.retention` line.
 
-## Refresh the demo drops
-
-An upgrade leaves existing demos alone. To publish changed built-in examples at their
-existing addresses, run the following command in a server pod.
-
-```bash
-kubectl exec -n dropshelf deploy/dropshelf -- /dropshelf-server demo install --refresh
-```
-
-The installer keeps the drop's data and version history. It skips transferred drops,
-versions published by members and unchanged examples. It leaves deleted demos off the
-instance.
-
-To install missing examples as well, including any you deleted, combine `--again` and
-`--refresh`. Use this combination after turning on
-[a connector for a data demo](/docs/self-host/install/helm#install-the-demo-drops).
-
-```bash
-kubectl exec -n dropshelf deploy/dropshelf -- /dropshelf-server demo install --again --refresh
-```
-
-### Confirm it worked
-
-The command reports each demo as installed, refreshed, skipped or failed. Open
-`demo-welcome` in the dashboard to check its links. If a demo failed, correct the
-reported problem and repeat the command.
-
 ## Remove the demo drops
 
 With `demo.install: true`, the chart installs the [demo gallery and example drops](/docs/self-host/install/helm#install-the-demo-drops).
@@ -296,7 +269,9 @@ To remove one, delete it from its page in the dashboard, or run `rm` with its na
 kubectl exec -n dropshelf deploy/dropshelf -- /dropshelf-server rm demo-welcome --yes
 ```
 
-To restore missing demos and repair their links in the current gallery, run:
+Upgrades leave existing demos alone. To restore missing demos, including deleted ones,
+and repair links between them, run the following command in a server pod.
+It skips transferred drops and versions published by members.
 
 ```bash
 kubectl exec -n dropshelf deploy/dropshelf -- /dropshelf-server demo install --again

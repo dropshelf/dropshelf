@@ -1248,7 +1248,7 @@ func (s *Service) swap(ctx context.Context, tx store.Store, drop *store.Drop, ta
 	if err != nil {
 		return err
 	}
-	// A transfer during a demo refresh leaves the base version unchanged.
+	// A transfer during a demo link repair leaves the base version unchanged.
 	// Check ownership under the pointer write lock before committing the flip.
 	if from == store.DeployPending && target.Source == "demo" && published.OwnerID != target.CreatedBy {
 		return ErrForbidden
