@@ -121,8 +121,12 @@ func TestDemoInstallDeploysEveryDropAsTheDisabledSystemUser(t *testing.T) {
 	cfg := demoConfig(t, true)
 	code, rep, errs := installDemos(t, cfg)
 	require.Equal(t, 0, code, errs)
-	require.Len(t, rep.Drops, 5)
-	for _, s := range rep.Drops[:3] {
+	require.Len(t, rep.Drops, len(demos.All))
+	for _, d := range demos.All {
+		if d.NeedsConnectors || d.NeedsTracker {
+			continue
+		}
+		s := rep.line(t, d.Slug)
 		require.Equal(t, "installed", s.Status, s.Slug)
 		require.Equal(t, "http://"+s.Slug+".drop.localhost:8080", s.URL)
 	}
@@ -145,6 +149,7 @@ func TestDemoInstallDeploysEveryDropAsTheDisabledSystemUser(t *testing.T) {
 		drop, err := st.Drops().GetBySlug(ctx, d.Slug)
 		require.NoError(t, err, d.Slug)
 		require.Equal(t, u.ID, drop.OwnerID)
+		require.Equal(t, d.Title, *drop.Name)
 		require.Equal(t, store.VisibilityPublic, drop.Visibility)
 		require.Nil(t, drop.RetentionDays, "forever")
 		require.NotNil(t, drop.CurrentDeployID, "live")
@@ -169,7 +174,7 @@ func TestDemoInstallWritesTheDemosDocumentsAsTheOwner(t *testing.T) {
 	doc, err := st.Docs().Get(ctx, drop.ID, "board", "title")
 	require.NoError(t, err)
 	require.Equal(t, rep.User, doc.CreatedBy)
-	require.JSONEq(t, `{"title":"Our photo wall"}`, string(doc.Data))
+	require.JSONEq(t, `{"title":"Bayview · San Francisco, CA"}`, string(doc.Data))
 }
 
 // A demo drop installed before it had documents, or whose documents failed to write, gets them on
@@ -190,7 +195,7 @@ func TestDemoInstallAgainWritesMissingDocumentsAndKeepsTheRest(t *testing.T) {
 	doc, err := st.Docs().Get(ctx, drop.ID, "board", "title")
 	require.NoError(t, err)
 	require.Equal(t, rep.User, doc.CreatedBy)
-	require.JSONEq(t, `{"title":"Our photo wall"}`, string(doc.Data))
+	require.JSONEq(t, `{"title":"Bayview · San Francisco, CA"}`, string(doc.Data))
 
 	_, err = st.Docs().Patch(ctx, drop.ID, "board", "title", []byte(`{"title":"Renamed"}`), owner, time.Now(), store.DocLimits{MaxDocBytes: 1 << 20, MaxBytesPerDrop: 1 << 30, MaxDocsPerDrop: 1000, MaxDocsPerMember: 1000, MaxCollectionsPerDrop: 100})
 	require.NoError(t, err)
@@ -218,10 +223,13 @@ func TestDemoInstallIsOnceUnlessAskedAgain(t *testing.T) {
 	require.Empty(t, rep.Drops)
 	code, rep, errs = installDemos(t, cfg, "--again")
 	require.Equal(t, 0, code, errs)
-	require.Len(t, rep.Drops, 5)
-	require.Equal(t, "installed", rep.Drops[0].Status)
-	require.Equal(t, "demo-welcome", rep.Drops[0].Slug)
-	for _, l := range rep.Drops[1:3] {
+	require.Len(t, rep.Drops, len(demos.All))
+	require.Equal(t, "installed", rep.line(t, "demo-welcome").Status)
+	for _, d := range demos.All {
+		if d.NeedsConnectors || d.NeedsTracker || d.Slug == "demo-welcome" {
+			continue
+		}
+		l := rep.line(t, d.Slug)
 		require.Equal(t, "skipped", l.Status, l.Slug)
 		require.Equal(t, "name taken", l.Reason, l.Slug)
 	}
@@ -232,9 +240,17 @@ func TestDemoInstallSkipsTheDatabaseDemoWhenTheSwitchIsOff(t *testing.T) {
 	cfg := demoConfig(t, false)
 	code, rep, errs := installDemos(t, cfg)
 	require.Equal(t, 0, code, errs)
-	require.Len(t, rep.Drops, 5)
-	require.Equal(t, "installed", rep.Drops[0].Status)
-	for _, l := range rep.Drops[1:3] {
+	require.Len(t, rep.Drops, len(demos.All))
+	require.Equal(t, "installed", rep.line(t, "demo-welcome").Status)
+	for _, d := range demos.All {
+		if d.NeedsConnectors || d.NeedsTracker {
+			continue
+		}
+		l := rep.line(t, d.Slug)
+		if !d.NeedsDB {
+			require.Equal(t, "installed", l.Status, l.Slug)
+			continue
+		}
 		require.Equal(t, "skipped", l.Status, l.Slug)
 		require.Equal(t, "drop database not enabled", l.Reason, l.Slug)
 	}
@@ -250,11 +266,10 @@ func TestDemoInstallSkipsThePhotoWallWithoutAssets(t *testing.T) {
 	cfg := demoConfigWith(t, true, false)
 	code, rep, errs := installDemos(t, cfg)
 	require.Equal(t, 0, code, errs)
-	require.Len(t, rep.Drops, 5)
-	require.Equal(t, "installed", rep.Drops[1].Status)
-	require.Equal(t, "demo-photo-wall", rep.Drops[2].Slug)
-	require.Equal(t, "skipped", rep.Drops[2].Status)
-	require.Equal(t, "uploaded assets not enabled", rep.Drops[2].Reason)
+	require.Len(t, rep.Drops, len(demos.All))
+	require.Equal(t, "installed", rep.line(t, "demo-all-hands").Status)
+	require.Equal(t, "skipped", rep.line(t, "demo-photo-wall").Status)
+	require.Equal(t, "uploaded assets not enabled", rep.line(t, "demo-photo-wall").Reason)
 }
 
 func TestDemoInstallUsage(t *testing.T) {
@@ -284,10 +299,18 @@ func TestDemoInstallReportsAFailedDeployAndExitsOne(t *testing.T) {
 	cfg := demoConfig(t, true, "deploy: { maxZipBytes: 100 }")
 	code, rep, errs := installDemos(t, cfg)
 	require.Equal(t, 1, code, errs)
-	require.Len(t, rep.Drops, 5, "the later demos are tried after the first fails")
+	require.Len(t, rep.Drops, len(demos.All), "the later demos are tried after the first fails")
 	requireSalesSkipped(t, rep, "connectors not enabled")
-	for _, s := range rep.Drops[:3] {
-		require.Equal(t, "failed", s.Status, s.Slug)
+	for _, d := range demos.All {
+		if d.NeedsConnectors || d.NeedsTracker {
+			continue
+		}
+		s := rep.line(t, d.Slug)
+		if d.ID() == "welcome" {
+			require.Equal(t, "skipped", s.Status, s.Slug)
+		} else {
+			require.Equal(t, "failed", s.Status, s.Slug)
+		}
 		require.NotEmpty(t, s.Reason, s.Slug)
 		require.Empty(t, s.URL, s.Slug)
 	}
@@ -302,8 +325,8 @@ func TestDemoInstallMigratesAnEmptySchemaWhenAutoMigrateIsOn(t *testing.T) {
 	cfg := bareDemoConfig(t, true)
 	code, rep, errs := installDemos(t, cfg)
 	require.Equal(t, 0, code, errs)
-	require.Len(t, rep.Drops, 5)
-	require.Equal(t, "installed", rep.Drops[0].Status)
+	require.Len(t, rep.Drops, len(demos.All))
+	require.Equal(t, "installed", rep.line(t, "demo-welcome").Status)
 
 	off := bareDemoConfig(t, false)
 	code, _, errs = installDemos(t, off)
@@ -325,8 +348,12 @@ func TestAFailedFirstInstallDoesNotMarkTheDemosInstalled(t *testing.T) {
 	code, rep, errs := installDemos(t, fixed)
 	require.Equal(t, 0, code, errs)
 	require.Nil(t, rep.InstalledAt, "not reported as installed before")
-	require.Len(t, rep.Drops, 5)
-	for _, s := range rep.Drops[:3] {
+	require.Len(t, rep.Drops, len(demos.All))
+	for _, d := range demos.All {
+		if d.NeedsConnectors || d.NeedsTracker {
+			continue
+		}
+		s := rep.line(t, d.Slug)
 		require.Equal(t, "installed", s.Status, s.Slug)
 	}
 	// The same system user owns them: the failed run's user is reused, not duplicated.
@@ -416,6 +443,26 @@ func TestDemoInstallSkipsTheIssuesDemoWithoutATracker(t *testing.T) {
 	l := rep.line(t, "demo-issues")
 	require.Equal(t, "skipped", l.Status)
 	require.Equal(t, "no demo tracker: set DROPSHELF_DEMO_TRACKER_URL", l.Reason)
+}
+
+func TestDemoInstallWaitsForFailedExamplesBeforePublishingWelcome(t *testing.T) {
+	cfg := demoConfig(t, true, `connectors: { enabled: true, secrets: ["0123456789abcdef0123456789abcdef"], mcp: { allowHTTP: true } }`)
+	t.Setenv(demoTrackerEnv, "invalid-url")
+	code, rep, errs := installDemos(t, cfg)
+	require.Equal(t, 1, code, errs)
+	require.Equal(t, "installed", rep.line(t, "demo-quiz").Status)
+	require.Equal(t, "failed", rep.line(t, "demo-issues").Status)
+	require.Equal(t, "skipped", rep.line(t, "demo-welcome").Status)
+
+	hs := httptest.NewServer(nil)
+	defer hs.Close()
+	hs.Config.Handler = demoMCPHandler(hs.URL, nil)
+	t.Setenv(demoTrackerEnv, hs.URL+trackerPath)
+	code, rep, errs = installDemos(t, cfg)
+	require.Equal(t, 0, code, errs)
+	require.Equal(t, "skipped", rep.line(t, "demo-quiz").Status)
+	require.Equal(t, "installed", rep.line(t, "demo-issues").Status)
+	require.Equal(t, "installed", rep.line(t, "demo-welcome").Status)
 }
 
 // With a tracker, the installer registers it as an MCP source nobody signs in to and deploys the

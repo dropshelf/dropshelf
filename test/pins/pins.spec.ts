@@ -474,6 +474,37 @@ test('a click on markup inside such a link, and a link that asks for the whole t
   expect(frame.url()).toContain('/links')
 })
 
+test('a _top link asks the viewer to open a drop only on its own dashboard and when it offers drop links', async ({ page }) => {
+  const frame = await open(page, '/links')
+  const link = frame.locator('#top')
+  const url = new URL('/drops/lunch-votes', page.url()).href
+  const requests = () => page.evaluate(() => window.dash.all.filter((m: { type: string }) => m.type === 'od:open-drop'))
+  await link.evaluate((a, href) => a.setAttribute('href', href), url)
+
+  // The stand-in starts with the handshake of an older viewer.
+  const [tab] = await Promise.all([page.waitForEvent('popup'), link.click()])
+  await expect(tab).toHaveURL(url)
+  await tab.close()
+  expect(await requests()).toEqual([])
+
+  await page.evaluate(() => {
+    window.dash.ready = null
+    window.dash.send({ type: 'od:hello', groups: true, dropLinks: true })
+  })
+  await expect.poll(() => page.evaluate(() => window.dash.ready)).not.toBeNull()
+  await link.click()
+  const expected = [{ type: 'od:open-drop', slug: 'lunch-votes' }]
+  await expect.poll(requests).toEqual(expected)
+  expect(page.context().pages()).toHaveLength(1)
+  expect(frame.url()).toContain('/links')
+
+  const away = STRANGER + '/drops/lunch-votes'
+  await link.evaluate((a, href) => a.setAttribute('href', href), away)
+  const [other] = await Promise.all([page.waitForEvent('popup'), link.click()])
+  await other.waitForURL(away)
+  expect(await requests()).toEqual(expected)
+})
+
 test('a link to another page of the drop, and a link the page handles itself, are left alone', async ({ page }) => {
   let tabs = 0
   page.on('popup', () => tabs++)

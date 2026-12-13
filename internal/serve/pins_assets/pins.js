@@ -24,6 +24,7 @@
     }
   }
   let parentOrigin = null
+  let dropLinks = false
   const post = (m) => {
     if (parentOrigin) window.parent.postMessage(m, parentOrigin)
   }
@@ -701,7 +702,8 @@
   // ---- links that leave the drop ----
   // A link to another site would load in this frame, and most sites refuse to be framed, the
   // dashboard among them, so the frame would show an error. Once the dashboard has spoken, a plain
-  // click on such a link opens a new tab instead. A link the page handled itself, one that already
+  // click on such a link opens a new tab instead. A _top link to a drop in this dashboard can
+  // ask the viewer to switch drops. A link the page handled itself, one that already
   // names a window of its own, a download, a click with a modifier held and an address that is not a
   // web address are all left as they are. This listens on the window, after the page's own handlers.
   addEventListener('click', (e) => {
@@ -720,6 +722,13 @@
     }
     if (!/^https?:$/.test(url.protocol) || url.origin === location.origin) return
     e.preventDefault()
+    if (dropLinks && target === '_top' && url.origin === parentOrigin && !url.search && !url.hash && !url.username && !url.password) {
+      const match = /^\/drops\/([a-z0-9-]{1,53})$/.exec(url.pathname)
+      if (match && e.isTrusted) {
+        post({ type: 'od:open-drop', slug: match[1] })
+        return
+      }
+    }
     window.open(url.href, '_blank', 'noopener')
   })
 
@@ -772,6 +781,7 @@
     if (!m || typeof m !== 'object') return
     parentOrigin = e.origin
     if (m.type === 'od:hello') {
+      dropLinks = m.dropLinks === true
       // An older viewer always expects a click to end picking, even with Shift held.
       acceptsGroups = m.groups === true
       post({ type: 'od:ready', groups: true, path: pageKey(), width: innerWidth, height: document.documentElement.scrollHeight })

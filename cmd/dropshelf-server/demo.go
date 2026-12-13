@@ -116,7 +116,7 @@ func demoCommand(args []string, stdout, stderr io.Writer) int {
 	svc := server.NewDeployService(cfg, st, bl, time.Now, log.With("component", "deploy"), obs.NewMetrics(nil), nil)
 	host, _ := os.Hostname()
 	d := &demoInstaller{cfg: cfg, st: st, svc: svc, events: eventLog.With("component", "demo"), again: *again, json: *asJSON, stdout: stdout, host: host, now: time.Now}
-	// Connectors, when on: the sales and issues demos' queries meet the check a member's deploy
+	// Connectors, when on: the signups and issues demos' queries meet the check a member's deploy
 	// meets, and their sources are registered through the admin service, as an operator.
 	if cfg.Connectors.Enabled {
 		rt, err := connector.NewRuntime(connector.RuntimeConfig{CacheBytes: 1 << 20, RunsPerMinutePerDrop: 1, Secrets: cfg.Connectors.Secrets},
@@ -144,7 +144,7 @@ func demoCommand(args []string, stdout, stderr io.Writer) int {
 }
 
 type demoInstaller struct {
-	// admin registers the sales and issues demos' sources; nil when connectors are off.
+	// admin registers the signups and issues demos' sources; nil when connectors are off.
 	admin  *admin.Service
 	cfg    *config.Config
 	st     store.Store
@@ -187,54 +187,53 @@ func (d *demoInstaller) run(ctx context.Context) (int, error) {
 	rep := demoReport{User: user.ID, InstalledAt: installedAt}
 	var installed []string
 	failed := false
+	// Resolve the links before packaging any site. A name taken by a member
+	// must never appear in the gallery as a built-in example.
+	links := demos.Links{Dashboard: d.cfg.Server.PublicOrigin(), Sites: make(map[string]string)}
 	for _, dm := range demos.All {
 		line := demoLine{Slug: dm.Slug}
-		switch drop, err := d.st.Drops().GetBySlug(ctx, dm.Slug); {
-		case dm.NeedsDB && !d.cfg.Platform.DB.Enabled:
-			line.Status, line.Reason = "skipped", "drop database not enabled"
-		case dm.NeedsAssets && !d.cfg.Platform.Assets.Enabled:
-			line.Status, line.Reason = "skipped", "uploaded assets not enabled"
-		case dm.NeedsConnectors && !d.cfg.Connectors.Enabled:
-			line.Status, line.Reason = "skipped", "connectors not enabled"
-		case dm.NeedsConnectors && (os.Getenv(demoWarehouseEnv) == "" || os.Getenv(demoSecretEnv) == ""):
-			line.Status, line.Reason = "skipped", "no demo warehouse: set "+demoWarehouseEnv+" and "+demoSecretEnv
-		case dm.NeedsTracker && !d.cfg.Connectors.Enabled:
-			line.Status, line.Reason = "skipped", "connectors not enabled"
-		case dm.NeedsTracker && os.Getenv(demoTrackerEnv) == "":
-			line.Status, line.Reason = "skipped", "no demo tracker: set "+demoTrackerEnv
-		case err == nil:
-			line.Status, line.Reason = "skipped", "name taken"
-			// Ours from an earlier run: it gets any document it is missing, written before it had
-			// them or lost to a failure after its deploy went live.
-			if drop.OwnerID == user.ID {
-				if err := d.writeDocs(ctx, principal, drop.ID, dm); err != nil {
-					line.Status, line.Reason, failed = "failed", err.Error(), true
+		if reason := d.skipReason(dm); reason != "" {
+			line.Status, line.Reason = "skipped", reason
+		} else {
+			drop, err := d.st.Drops().GetBySlug(ctx, dm.Slug)
+			switch {
+			case errors.Is(err, store.ErrNotFound):
+				links.Sites[dm.ID()] = d.cfg.Server.DropURL(dm.Slug)
+			case err != nil:
+				return 1, err
+			default:
+				line.Status, line.Reason = "skipped", "name taken"
+				if drop.OwnerID == user.ID {
+					if drop.CurrentDeployID != nil {
+						links.Sites[dm.ID()] = d.cfg.Server.DropURL(dm.Slug)
+					}
+					// Repair missing seed documents without changing existing ones.
+					if err := d.writeDocs(ctx, principal, drop.ID, dm); err != nil {
+						line.Status, line.Reason, failed = "failed", err.Error(), true
+					}
 				}
-			}
-		case !errors.Is(err, store.ErrNotFound):
-			return 1, err
-		default:
-			if dm.NeedsConnectors {
-				if err := d.ensureWarehouse(ctx); err != nil {
-					line.Status, line.Reason, failed = "failed", err.Error(), true
-					break
-				}
-			}
-			if dm.NeedsTracker {
-				if err := d.ensureTracker(ctx); err != nil {
-					line.Status, line.Reason, failed = "failed", err.Error(), true
-					break
-				}
-			}
-			url, err := d.deploy(ctx, principal, dm)
-			if err != nil {
-				line.Status, line.Reason, failed = "failed", err.Error(), true
-			} else {
-				line.Status, line.URL = "installed", url
-				installed = append(installed, dm.Slug)
 			}
 		}
 		rep.Drops = append(rep.Drops, line)
+	}
+	// Welcome comes last. A retry leaves installed drops alone, so wait
+	// until all eligible examples are ready before publishing the gallery.
+	for i, dm := range demos.All {
+		line := &rep.Drops[i]
+		if line.Status != "" {
+			continue
+		}
+		if failed && dm.ID() == "welcome" {
+			line.Status, line.Reason = "skipped", "waiting for failed demos to install"
+			continue
+		}
+		url, err := d.deploy(ctx, principal, dm, links)
+		if err != nil {
+			line.Status, line.Reason, failed = "failed", err.Error(), true
+		} else {
+			line.Status, line.URL = "installed", url
+			installed = append(installed, dm.Slug)
+		}
 	}
 	// The marker only after a run in which nothing failed: a skip is a decision, a failure is not.
 	if installedAt == nil && !failed {
@@ -300,14 +299,41 @@ func (d *demoInstaller) markInstalled(ctx context.Context, user *store.User) err
 	return d.st.Identities().Create(ctx, &store.Identity{Subject: demos.Subject, UserID: user.ID, CreatedAt: now, LastLoginAt: now})
 }
 
+func (d *demoInstaller) skipReason(dm demos.Demo) string {
+	switch {
+	case dm.NeedsDB && !d.cfg.Platform.DB.Enabled:
+		return "drop database not enabled"
+	case dm.NeedsAssets && !d.cfg.Platform.Assets.Enabled:
+		return "uploaded assets not enabled"
+	case (dm.NeedsConnectors || dm.NeedsTracker) && !d.cfg.Connectors.Enabled:
+		return "connectors not enabled"
+	case dm.NeedsConnectors && (os.Getenv(demoWarehouseEnv) == "" || os.Getenv(demoSecretEnv) == ""):
+		return "no demo warehouse: set " + demoWarehouseEnv + " and " + demoSecretEnv
+	case dm.NeedsTracker && os.Getenv(demoTrackerEnv) == "":
+		return "no demo tracker: set " + demoTrackerEnv
+	default:
+		return ""
+	}
+}
+
 // deploy zips the demo and deploys it public, with forever retention, as the demo user, then waits for the upload
 // and reads the row back: only live counts.
-func (d *demoInstaller) deploy(ctx context.Context, p auth.Principal, dm demos.Demo) (string, error) {
-	b, err := demos.Zip(dm)
+func (d *demoInstaller) deploy(ctx context.Context, p auth.Principal, dm demos.Demo, links demos.Links) (string, error) {
+	if dm.NeedsConnectors {
+		if err := d.ensureWarehouse(ctx); err != nil {
+			return "", err
+		}
+	}
+	if dm.NeedsTracker {
+		if err := d.ensureTracker(ctx); err != nil {
+			return "", err
+		}
+	}
+	b, err := demos.Zip(dm, links)
 	if err != nil {
 		return "", err
 	}
-	res, err := d.svc.Create(ctx, deploy.Request{Type: store.TypeSite, Principal: p, Slug: dm.Slug, Retention: d.retention(), Visibility: store.VisibilityPublic,
+	res, err := d.svc.Create(ctx, deploy.Request{Type: store.TypeSite, Principal: p, Slug: dm.Slug, Name: &dm.Title, Retention: d.retention(), Visibility: store.VisibilityPublic,
 		Body: bytes.NewReader(b), ContentLength: int64(len(b)), Source: "demo"})
 	if err != nil {
 		return "", err
@@ -337,7 +363,7 @@ func (d *demoInstaller) writeDocs(ctx context.Context, p auth.Principal, dropID 
 		MaxDocsPerMember: db.MaxDocsPerMemberPerDrop, MaxBytesPerDrop: int64(db.MaxBytesPerDrop), MaxDocBytes: int64(db.MaxDocBytes)}
 	now := d.now()
 	for _, doc := range dm.Docs {
-		_, err := d.st.Docs().Create(ctx, &store.Doc{DropID: dropID, Collection: doc.Collection, ID: doc.ID, Data: []byte(doc.Data),
+		_, err := d.st.Docs().Create(ctx, &store.Doc{DropID: dropID, Collection: doc.Collection, ID: doc.ID, Data: doc.Data,
 			CreatedBy: p.UserID, UpdatedBy: p.UserID, CreatedAt: now, UpdatedAt: now}, store.Actor{UserID: p.UserID, Editor: true}, lim)
 		if err != nil && !errors.Is(err, store.ErrConflict) {
 			return fmt.Errorf("document %s/%s: %w", doc.Collection, doc.ID, err)
