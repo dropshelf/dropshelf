@@ -100,9 +100,7 @@ git clone https://github.com/dropshelf/dropshelf && cd dropshelf
 make compose-dex
 ```
 
-The first run builds the image. If your stack predates the gallery, run
-`make compose-dex DEMO_FLAGS="--again --refresh"` to update the built-in examples and restore
-any missing ones. Then:
+The first run builds the image and installs the demo drops.
 
 1. **Sign in.** Go to <http://drop.localhost:8080> and sign in as `admin@example.com` with the
    password `123`.

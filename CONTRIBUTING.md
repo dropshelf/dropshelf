@@ -28,7 +28,7 @@ run `make web`, so a checkout where nobody has ever run Node still builds, tests
 | `make release-notes VERSION=vX.Y.Z` | That release's notes, written from its file in `docs/changelog/`, after checking every release file. The release workflow publishes the same text. |
 | `make web-test` | The dashboard's Vitest suite. |
 | `make web-lint` | `oxlint --deny-warnings` with the `jsx-a11y` plugin, then `tsc -b --noEmit`. |
-| `make e2e` | Playwright against a running `dex` stack, on Chromium and Firefox. Run `make compose-dex` first. On an older stack use `make compose-dex DEMO_FLAGS="--again --refresh"` to update the gallery and restore missing demos. |
+| `make e2e` | Playwright against a running `dex` stack, on Chromium and Firefox. Run `make compose-dex` first. |
 | `make load` | The k6 acceptance gate against a running `dex` stack. |
 | `make load-data` | An on-demand load run on the paths that reach Postgres, on a stack of its own (the Compose project `dropshelf-load`, on ports 18080, 19090 and 15432), so it can run beside a development stack. It seeds 1,000 members and 10,000 drops once, then for `LOAD_MINUTES` (5) runs five kinds of user at `LOAD_SCALE` (1) times the mix in `test/load/data.js`, holds `LOAD_STREAMS` (2000) change streams open, and records the server and Postgres meanwhile, with `LOAD_PG_DELAY_MS` (1) added to each database round trip. It asserts nothing about speed: read `test/load/results/<run>/summary.md`. |
 | `make load-data-down` | Removes that stack and everything the run seeded. |

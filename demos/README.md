@@ -19,9 +19,3 @@ the addresses for the current instance.
 Run `go test ./demos` from the repository root to check the archives. On a fresh development
 stack, `make compose-dex` installs the complete gallery. Open
 [Welcome](http://drop.localhost:8080/drops/demo-welcome) after signing in.
-
-To update an existing development stack, run `make compose-dex DEMO_FLAGS=--refresh`.
-This publishes changed built-in demos as new versions and keeps their data and history.
-The installer skips drops that members have taken over or published themselves.
-Use `DEMO_FLAGS="--again --refresh"` to install missing examples too, including deleted ones.
-The same flags work with `make compose-up` and `make demo`.

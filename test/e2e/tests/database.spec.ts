@@ -3,7 +3,7 @@ import { login } from '../lib/auth'
 import { viewer } from '../lib/deploy'
 import { createDrop, deleteDropIfPresent } from '../lib/drops'
 import { control, dropURL } from '../lib/urls'
-import { demoFixture, runId } from '../lib/zip'
+import { runId } from '../lib/zip'
 
 // Named for this run like every other slug the suite creates, so a board left behind by an
 // interrupted run is never the one a later run deploys over or asks its questions on.
@@ -26,7 +26,10 @@ test.describe.serial('the drop database', () => {
     const adminCtx = await browser.newContext()
     const admin = await adminCtx.newPage()
     await login(admin, 'admin@example.com')
-    await createDrop(admin.request, slug, demoFixture('all-hands'), 'retention=1d')
+    // Publish the same starter a member downloads from the gallery.
+    const starter = await admin.request.get(dropURL('demo-all-hands') + '/starter.zip')
+    expect(starter.ok()).toBe(true)
+    await createDrop(admin.request, slug, await starter.body(), 'retention=1d')
 
     const userCtx = await browser.newContext()
     const user = await userCtx.newPage()

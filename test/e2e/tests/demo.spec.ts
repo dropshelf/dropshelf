@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test'
 import { login } from '../lib/auth'
 import { createDrop, deleteDropIfPresent } from '../lib/drops'
 import { baseURL, dropURL } from '../lib/urls'
-import { demoFixture, runId } from '../lib/zip'
+import { runId } from '../lib/zip'
 
 test('a dashboard drop link switches the viewer in place and Back restores it', async ({ page, context }) => {
   await login(page, 'user@example.com')
@@ -50,7 +50,9 @@ test('an editor can continue a quiz and a member can confirm a new game', async 
   await login(page, 'admin@example.com')
   const host = await browser.newPage()
   try {
-    await createDrop(page.request, slug, demoFixture('quiz'), 'retention=1d')
+    const starter = await page.request.get(dropURL('demo-quiz') + '/starter.zip')
+    expect(starter.ok()).toBe(true)
+    await createDrop(page.request, slug, await starter.body(), 'retention=1d')
     await login(host, 'user@example.com')
     await host.goto(dropURL(slug) + '/')
     await host.getByRole('button', { name: /San Francisco/ }).click()

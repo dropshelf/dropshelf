@@ -440,11 +440,10 @@ chart-verify:
 run: build
 	./bin/dropshelf-server serve --config deploy/dev/config.yaml
 
-# A kept stack is unchanged by default. Pass DEMO_FLAGS=--refresh to update
-# installer-managed sites, or DEMO_FLAGS="--again --refresh" to fill gaps too.
-DEMO_FLAGS ?=
+# demo installs the demo sites into the make run loop's instance, once. A stack that has them is a
+# no-op; dropshelf-server demo install --again adds a demo an admin removed.
 demo: build
-	./bin/dropshelf-server demo install --config deploy/dev/config.yaml $(DEMO_FLAGS)
+	./bin/dropshelf-server demo install --config deploy/dev/config.yaml
 
 smoke: build
 	./scripts/smoke.sh
@@ -497,7 +496,7 @@ image-push:
 compose-up: image
 	$(COMPOSE) up -d --wait
 	$(COMPOSE_WAIT) dropshelf
-	$(COMPOSE) run --rm --no-deps dropshelf demo install $(DEMO_FLAGS)
+	$(COMPOSE) run --rm --no-deps dropshelf demo install
 
 # The same stack with OIDC through Dex. A profile on the command line replaces the .env value rather
 # than adding to it, which is what keeps both app services from wanting the same port.
@@ -509,7 +508,7 @@ COMPOSE_DEX_IMAGE ?= image
 compose-dex: $(COMPOSE_DEX_IMAGE)
 	COMPOSE_PROFILES=dex $(COMPOSE) up -d --wait
 	COMPOSE_PROFILES=dex $(COMPOSE_WAIT) dropshelf-dex
-	COMPOSE_PROFILES=dex $(COMPOSE) run --rm --no-deps dropshelf-dex demo install $(DEMO_FLAGS)
+	COMPOSE_PROFILES=dex $(COMPOSE) run --rm --no-deps dropshelf-dex demo install
 
 # Recreates the app container and nothing else. This is the recovery for the tmpfs restart trap the
 # runbook's section 6 describes: Docker remounts the spool tmpfs mode 755 on start where it was 1777
