@@ -700,6 +700,11 @@
   }, true)
 
   // ---- links that leave the drop ----
+  // Only a live drop gets the link handshake. Its first host label is its slug.
+  const currentSlug = location.hostname.split('.')[0]
+  // Match the viewer's slugShape, including its separate double-hyphen check.
+  const dropPath = /^\/drops\/([a-z0-9](?:[a-z0-9-]{0,51}[a-z0-9])?)$/
+
   // A link to another site would load in this frame, and most sites refuse to be framed, the
   // dashboard among them, so the frame would show an error. Once the dashboard has spoken, a plain
   // click on such a link opens a new tab instead. A _top link to a drop in this dashboard can
@@ -723,9 +728,9 @@
     if (!/^https?:$/.test(url.protocol) || url.origin === location.origin) return
     e.preventDefault()
     if (dropLinks && target === '_top' && url.origin === parentOrigin && !url.search && !url.hash && !url.username && !url.password) {
-      const match = /^\/drops\/([a-z0-9-]{1,53})$/.exec(url.pathname)
-      if (match && e.isTrusted) {
-        post({ type: 'od:open-drop', slug: match[1] })
+      const slug = dropPath.exec(url.pathname)?.[1]
+      if (slug && !slug.includes('--') && slug !== currentSlug && e.isTrusted && navigator.userActivation?.isActive) {
+        post({ type: 'od:open-drop', slug })
         return
       }
     }

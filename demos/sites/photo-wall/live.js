@@ -15,7 +15,8 @@ export function watchWall(collections, onChange, onError) {
     )
 
   if (!navigator.locks || !window.BroadcastChannel) {
-    subscribe(() => {})
+    const stops = subscribe(() => {})
+    window.addEventListener('pagehide', () => stops.forEach((stop) => stop()), { once: true })
     return
   }
 

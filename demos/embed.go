@@ -37,6 +37,7 @@ type Demo struct {
 	NeedsTracker    bool // requires the demo MCP tracker
 	Docs            []Doc
 	Shared          []string
+	Related         []string // links to other examples, besides the shared link to Welcome
 	Guide           guide
 }
 
@@ -75,10 +76,46 @@ type Links struct {
 	Sites     map[string]string `json:"sites"`
 }
 
-// Zip packages one site with index.html at the root. The starter is built
-// before adding the guide so republishing it produces a standalone site.
+// Site holds the files that will be published at the root of one drop.
+type Site map[string][]byte
+
+const (
+	linksFile   = "links.js"
+	promptsFile = "prompts.json"
+	starterFile = "starter.zip"
+)
+
+// GeneratedFromLinks reports which files can change when a demo becomes
+// available. The starter contains the links and, for Welcome, the prompts.
+func GeneratedFromLinks(name string) bool {
+	return name == linksFile || name == promptsFile || name == starterFile
+}
+
+// Zip packages the site for the deploy service.
+func (s Site) Zip() ([]byte, error) { return archive(s) }
+
+// Zip builds and packages one demo.
 func Zip(d Demo, links Links) ([]byte, error) {
-	site := make(map[string][]byte)
+	site, err := Build(d, links)
+	if err != nil {
+		return nil, err
+	}
+	return site.Zip()
+}
+
+// Build creates the standalone starter before adding the guide. Only Welcome
+// needs the whole gallery. Adding a connector should not change unrelated sites.
+func Build(d Demo, links Links) (Site, error) {
+	if d.ID() != "welcome" {
+		sites := make(map[string]string)
+		for _, id := range append([]string{"welcome"}, d.Related...) {
+			if url := links.Sites[id]; url != "" {
+				sites[id] = url
+			}
+		}
+		links.Sites = sites
+	}
+	site := make(Site)
 	root := "sites/" + d.ID()
 	err := fs.WalkDir(files, root, func(p string, e fs.DirEntry, err error) error {
 		if err != nil || e.IsDir() {
@@ -91,7 +128,7 @@ func Zip(d Demo, links Links) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	for _, name := range append([]string{"fonts.css", "fonts.txt", "geist.woff2", "instrument.woff2", "links.js"}, d.Shared...) {
+	for _, name := range append([]string{"fonts.css", "fonts.txt", "geist.woff2", "instrument.woff2", linksFile}, d.Shared...) {
 		site[name], err = files.ReadFile("shared/" + name)
 		if err != nil {
 			return nil, err
@@ -101,7 +138,7 @@ func Zip(d Demo, links Links) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	site["links.js"] = append([]byte("const demo = "+string(urls)+"\n"), site["links.js"]...)
+	site[linksFile] = append([]byte("const demo = "+string(urls)+"\n"), site[linksFile]...)
 	if d.ID() == "welcome" {
 		prompts := make(map[string]string)
 		for _, other := range All {
@@ -109,7 +146,7 @@ func Zip(d Demo, links Links) ([]byte, error) {
 				prompts[other.ID()] = other.Guide.Prompt
 			}
 		}
-		site["prompts.json"], err = json.Marshal(prompts)
+		site[promptsFile], err = json.Marshal(prompts)
 		if err != nil {
 			return nil, err
 		}
@@ -118,7 +155,7 @@ func Zip(d Demo, links Links) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	site["starter.zip"] = starter
+	site[starterFile] = starter
 	if queries, ok := site["_dropshelf/queries.yaml"]; ok {
 		d.Guide.Sample = string(queries)
 	}
@@ -136,7 +173,7 @@ func Zip(d Demo, links Links) ([]byte, error) {
 	}
 	site["shelf.js"] = append([]byte("const demoGuide = "+string(meta)+";\n"), shelf...)
 	site["index.html"] = bytes.Replace(site["index.html"], []byte("<title>"), []byte("<script defer src=\"./shelf.js\"></script>\n<title>"), 1)
-	return archive(site)
+	return site, nil
 }
 
 // Sort the entries so repeated installs produce the same archive.

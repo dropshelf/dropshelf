@@ -142,7 +142,8 @@ export function usePinBridge(frame: RefObject<HTMLIFrameElement | null>, dropUrl
         setAvailable(false)
         return
       }
-      send({ type: 'od:hello', groups: true, dropLinks: true })
+      // Without a way to check the gesture, let the frame open links in a new tab.
+      send({ type: 'od:hello', groups: true, dropLinks: typeof navigator.userActivation?.isActive === 'boolean' })
       timer.current = setTimeout(hello, Math.min(HELLO_EVERY, GIVE_UP_AFTER - (Date.now() - t0)))
     }
     hello()

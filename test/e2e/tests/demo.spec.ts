@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test'
 import { login } from '../lib/auth'
 import { createDrop, deleteDropIfPresent } from '../lib/drops'
 import { baseURL, dropURL } from '../lib/urls'
-import { runId } from '../lib/zip'
+import { demoFixture, runId } from '../lib/zip'
 
 test('a dashboard drop link switches the viewer in place and Back restores it', async ({ page, context }) => {
   await login(page, 'user@example.com')
@@ -24,14 +24,33 @@ test('a dashboard drop link switches the viewer in place and Back restores it', 
   await expect(quiz).toBeVisible()
 })
 
-test('an editor already in the quiz can keep it going after the host leaves', async ({ page, browser }) => {
+test('related demos link to the right dashboard pages', async ({ page }) => {
+  await login(page, 'user@example.com')
+  // Keep the expected links independent of the catalogue. An omitted entry
+  // makes the page silently hide the link, including those built by scripts.
+  const destinations = {
+    signups: ['incident'],
+    issues: ['incident', 'signups'],
+    incident: ['map', 'issues', 'signups', 'review'],
+    deploys: ['incident'],
+  }
+  for (const [site, targets] of Object.entries(destinations)) {
+    await page.goto(dropURL('demo-' + site) + '/')
+    if (site === 'issues') await page.getByRole('button', { name: /TV-81/ }).click()
+    const links = page.locator('a[target="_top"]:not([data-demo="welcome"])')
+    await expect(links, site).toHaveCount(targets.length)
+    for (const target of targets) {
+      await expect(page.locator(`a[target="_top"][href="${baseURL}/drops/demo-${target}"]`), site).toBeVisible()
+    }
+  }
+})
+
+test('an editor can continue a quiz and a member can confirm a new game', async ({ page, browser }) => {
   const slug = `e2e-${runId}-quiz`
   await login(page, 'admin@example.com')
-  const starter = await page.request.get(dropURL('demo-quiz') + '/starter.zip')
-  expect(starter.ok()).toBe(true)
   const host = await browser.newPage()
   try {
-    await createDrop(page.request, slug, await starter.body(), 'retention=1d')
+    await createDrop(page.request, slug, demoFixture('quiz'), 'retention=1d')
     await login(host, 'user@example.com')
     await host.goto(dropURL(slug) + '/')
     await host.getByRole('button', { name: /San Francisco/ }).click()
@@ -50,11 +69,49 @@ test('an editor already in the quiz can keep it going after the host leaves', as
     await page.reload()
     await page.getByRole('button', { name: 'Next question' }).click()
     await expect(page.locator('#question')).toContainText('Grand Canyon')
+    await host.clock.install()
     await host.goto(dropURL(slug) + '/')
     await expect(host.locator('#room')).toContainText('Hosted by admin')
+    await expect(host.locator('.mine .points')).toHaveText('100 pts')
+
+    // After five minutes without a host action a member can start over, losing the scores.
+    await host.clock.fastForward(310_000)
+    const start = host.getByRole('button', { name: 'Start a new game' })
+    await start.click()
+    const restart = host.getByRole('dialog', { name: 'Start a new game?' })
+    await expect(restart).toContainText('Everyone’s score will reset to zero')
+    await restart.getByRole('button', { name: 'Cancel' }).click()
+    await expect(host.locator('.mine .points')).toHaveText('100 pts')
+    await expect(host.locator('#question')).toContainText('Grand Canyon')
+    await start.click()
+    await restart.getByRole('button', { name: 'Start game' }).click()
+    await expect(host.locator('.mine .points')).toHaveText('0 pts')
+    await expect(host.locator('#room')).toContainText('You’re hosting')
+    await expect(page.locator('#question')).toContainText('Golden Gate Bridge')
   } finally {
     await host.close()
     await deleteDropIfPresent(browser, slug)
+  }
+})
+
+test('the photo wall renews its streams after a cache restore without BroadcastChannel', async ({ page }) => {
+  await login(page, 'user@example.com')
+  await page.addInitScript(() => { Object.defineProperty(window, 'BroadcastChannel', { value: undefined }) })
+  const streams: string[] = []
+  page.on('request', (request) => {
+    const collection = new URL(request.url()).pathname.match(/^\/_dropshelf\/db\/(\w+)\/_events$/)
+    if (collection) streams.push(collection[1])
+  })
+  await page.goto(dropURL('demo-photo-wall') + '/')
+  await expect(page.locator('#live')).toHaveAttribute('data-state', 'live')
+  // The runtime reuses streams until the last listener unsubscribes.
+  for (let i = 0; i < 2; i++) {
+    streams.length = 0
+    await page.evaluate(() => {
+      window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true }))
+      window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }))
+    })
+    await expect.poll(() => [...streams].sort()).toEqual(['board', 'edits', 'notes', 'photos'])
   }
 })
 
@@ -85,6 +142,9 @@ test.describe.serial('the demo drops', () => {
     await guide.getByLabel('Start from a demo').selectOption({ label: 'Road trip USA' })
     await expect(guide.getByRole('link', { name: /Open demo/ })).toHaveAttribute('href', baseURL + '/drops/demo-quiz')
     await expect(guide.getByRole('link', { name: /Download ZIP/ })).toHaveAttribute('href', dropURL('demo-quiz') + '/starter.zip')
+    const starter = await page.request.get(dropURL('demo-quiz') + '/starter.zip')
+    expect(starter.ok()).toBe(true)
+    expect((await starter.body()).subarray(0, 2).toString()).toBe('PK')
     await expect(guide.getByRole('textbox')).toHaveValue(/quiz/i)
   })
 

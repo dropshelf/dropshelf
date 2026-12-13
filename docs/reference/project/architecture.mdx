@@ -80,6 +80,8 @@ To open another drop in the same viewer, link to the dashboard's `/drops/<slug>`
 `target="_top"`. For example, use `<a href="https://drop.example.com/drops/quiz" target="_top">Quiz</a>`.
 When you follow the link, the viewer checks the slug and opens the drop with your usual access.
 The browser's Back button returns to the previous drop.
+If the browser cannot verify a user gesture, the link opens in a new tab. Links to the
+current drop and invalid drop names also use the new-tab fallback.
 
 A version's preview address, such as `v7--blog.drop.example.com`, is a drop host like any other. It
 is one label, so the wildcard certificate and the wildcard Ingress rule already cover it. Only people

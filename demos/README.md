@@ -4,7 +4,8 @@ Each drop lives in [sites](sites). Its directory name is the part of its address
 `demo-`. For example, edit [sites/quiz](sites/quiz) to change `demo-quiz`.
 
 - [catalogue.json](catalogue.json) lists the install order, titles, required features, starting
-  documents and prompts. Keep Welcome last so it can link to the available examples.
+  documents and prompts. List each site's cross-links under `related`. Every site gets a
+  link back to Welcome when available. Keep Welcome last so it can list the available examples.
 - [shared](shared) holds the fonts, licences, navigation and **Explore this demo** panel.
   The `shared` list on a catalogue entry adds optional files such as the QR code library.
 - [sites/welcome](sites/welcome) holds the gallery cards, tours and preview images. Each card
@@ -19,5 +20,8 @@ Run `go test ./demos` from the repository root to check the archives. On a fresh
 stack, `make compose-dex` installs the complete gallery. Open
 [Welcome](http://drop.localhost:8080/drops/demo-welcome) after signing in.
 
-On an existing stack, `demo install --again` fills in missing drops. To update a live demo and
-retain its data and history, publish a new version at its existing address.
+To update an existing development stack, run `make compose-dex DEMO_FLAGS=--refresh`.
+This publishes changed built-in demos as new versions and keeps their data and history.
+The installer skips drops that members have taken over or published themselves.
+Use `DEMO_FLAGS="--again --refresh"` to install missing examples too, including deleted ones.
+The same flags work with `make compose-up` and `make demo`.

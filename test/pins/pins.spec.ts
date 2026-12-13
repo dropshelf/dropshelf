@@ -505,6 +505,35 @@ test('a _top link asks the viewer to open a drop only on its own dashboard and w
   expect(await requests()).toEqual(expected)
 })
 
+test('a _top link the viewer cannot follow still opens in a new tab', async ({ page }) => {
+  const frame = await open(page, '/links')
+  const link = frame.locator('#top')
+  const offerLinks = async (dropLinks: boolean) => {
+    await page.evaluate((dropLinks) => {
+      window.dash.ready = null
+      window.dash.send({ type: 'od:hello', groups: true, dropLinks })
+    }, dropLinks)
+    await expect.poll(() => page.evaluate(() => window.dash.ready)).not.toBeNull()
+  }
+  const expectNewTab = async (slug: string) => {
+    const url = new URL('/drops/' + slug, page.url()).href
+    await link.evaluate((a, href) => a.setAttribute('href', href), url)
+    const [tab] = await Promise.all([page.waitForEvent('popup'), link.click()])
+    await expect(tab).toHaveURL(url)
+    await tab.close()
+  }
+
+  await offerLinks(false)
+  await expectNewTab('team-quiz')
+  await offerLinks(true)
+  const current = new URL(frame.url()).hostname.split('.')[0]
+  for (const slug of [current, 'a--b', '-quiz', 'quiz-', 'a'.repeat(54)]) await expectNewTab(slug)
+  // An older viewer may still advertise links on a browser without user activation.
+  await frame.evaluate(() => { Object.defineProperty(navigator, 'userActivation', { value: undefined }) })
+  await expectNewTab('team-quiz')
+  expect(await page.evaluate(() => window.dash.all.some((m: { type: string }) => m.type === 'od:open-drop'))).toBe(false)
+})
+
 test('a link to another page of the drop, and a link the page handles itself, are left alone', async ({ page }) => {
   let tabs = 0
   page.on('popup', () => tabs++)

@@ -38,6 +38,7 @@
   {
     "slug": "demo-signups",
     "title": "Signups by channel",
+    "related": ["incident"],
     "needsConnectors": true,
     "guide": {
       "tryit": "Select TV and compare the launch week with the previous week. Follow the Friday incident.",
@@ -48,6 +49,7 @@
   {
     "slug": "demo-issues",
     "title": "Issues overview",
+    "related": ["incident", "signups"],
     "needsTracker": true,
     "guide": {
       "tryit": "Explore the board, filter the issues by team and see who has the most work.",
@@ -87,13 +89,14 @@
     "needsDB": true,
     "guide": {
       "tryit": "Explore the TV pairing concepts. Open the drop page to pin your feedback.",
-      "prompt": "Design two alternatives for pairing a TV with a streaming account. Let the team compare and choose a favorite. Use stable element IDs for pinned change requests.",
+      "prompt": "Design two alternatives for pairing a TV with a streaming account. Let the team compare them and vote for the one they prefer. Use stable element IDs for pinned change requests.",
       "intro": "Each member has one document for their vote. In the viewer, you can pin a change request to the expiry text on the second design.",
       "sample": "const votes = shelf.db.collection('votes')\nawait votes.put(me.id, { choice })\nvotes.sync({ onChange: update, onError: failure })"
     }
   },
   {
     "slug": "demo-incident",
+    "related": ["map", "issues", "signups", "review"],
     "title": "Incident room",
     "needsDB": true,
     "guide": {
@@ -143,6 +146,7 @@
   },
   {
     "slug": "demo-deploys",
+    "related": ["incident"],
     "title": "Deploys, last week",
     "guide": {
       "tryit": "Switch between the sample versions to see how a change request affected the weekly report.",

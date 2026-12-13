@@ -5,7 +5,7 @@ import { join, relative } from 'node:path'
 import { zipSync } from 'fflate'
 
 /** zipDir zips a directory's contents (not the directory itself) and returns the bytes. */
-export function zipDir(dir: string, extra: Record<string, string> = {}): Buffer {
+export function zipDir(dir: string, extra: Record<string, string | Uint8Array> = {}): Buffer {
   const files: Record<string, Uint8Array> = {}
   const walk = (d: string) => {
     for (const name of readdirSync(d)) {
@@ -15,8 +15,21 @@ export function zipDir(dir: string, extra: Record<string, string> = {}): Buffer 
     }
   }
   walk(dir)
-  for (const [k, v] of Object.entries(extra)) files[k] = new TextEncoder().encode(v)
+  for (const [k, v] of Object.entries(extra)) files[k] = typeof v === 'string' ? new TextEncoder().encode(v) : v
   return Buffer.from(zipSync(files, { level: 6 }))
+}
+
+// Tests that publish a private copy use this checkout's files, even when
+// the running stack predates the gallery and has no starter downloads.
+export function demoFixture(id: 'all-hands' | 'quiz'): Buffer {
+  const root = join(__dirname, '../../../demos')
+  const sites: { slug: string, shared: string[] }[] = JSON.parse(readFileSync(join(root, 'catalogue.json'), 'utf8'))
+  const site = sites.find((d) => d.slug === 'demo-' + id)!
+  const extra: Record<string, string | Uint8Array> = { 'links.js': 'const demo = { sites: {} }' }
+  for (const name of ['fonts.css', 'fonts.txt', 'geist.woff2', 'instrument.woff2', ...site.shared]) {
+    extra[name] = readFileSync(join(root, 'shared', name))
+  }
+  return zipDir(join(root, 'sites', id), extra)
 }
 
 /**

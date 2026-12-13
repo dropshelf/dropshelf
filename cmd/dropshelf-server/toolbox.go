@@ -41,7 +41,7 @@ const usageToolbox = `usage: dropshelf-server list [--type site] [--owner EMAIL]
        dropshelf-server connectors list | show <name> | delete <name> | reseal
        dropshelf-server queries list [--state pending|approved|denied|blocked] [--source NAME]
                              | approve <slug> <source> <hash> | deny <slug> <source> <hash> [--reason TEXT]
-       dropshelf-server demo   install [--again]
+       dropshelf-server demo   install [--again] [--refresh]
        every verb takes --config path and --json`
 
 // slugCacheBound is how stale another replica's view of a drop row can be after a toolbox write:

@@ -29,6 +29,7 @@ func read(t *testing.T, site fs.FS, name string) string {
 func TestCatalogueAndStarters(t *testing.T) {
 	links := Links{Dashboard: "https://drop.example.com", Sites: make(map[string]string)}
 	slug := regexp.MustCompile(`^demo-[a-z0-9]([a-z0-9-]*[a-z0-9])?$`)
+	crossLink := regexp.MustCompile(`\bdata-demo\s*=\s*["']([^"']+)["']`)
 	for _, d := range All {
 		require.Regexp(t, slug, d.Slug)
 		require.NotContains(t, d.Slug, "--")
@@ -57,7 +58,18 @@ func TestCatalogueAndStarters(t *testing.T) {
 			page := read(t, starter, "index.html")
 			require.NotContains(t, page, "./shelf.js")
 			require.Contains(t, page, "links.js")
-			require.Contains(t, read(t, starter, "links.js"), links.Dashboard)
+			script := read(t, starter, "links.js")
+			require.Contains(t, script, links.Dashboard)
+			// Check the HTML before links.js removes any undeclared destinations.
+			for _, match := range crossLink.FindAllStringSubmatch(page, -1) {
+				id := match[1]
+				require.Contains(t, links.Sites, id)
+				require.Contains(t, script, links.Sites[id], "missing destination for %s", match[0])
+			}
+			for _, id := range d.Related {
+				require.Contains(t, links.Sites, id)
+				require.Contains(t, script, links.Sites[id])
+			}
 			for _, f := range z.File {
 				require.False(t, f.FileInfo().IsDir(), f.Name)
 				if strings.HasSuffix(f.Name, ".js") || strings.HasSuffix(f.Name, ".html") {
@@ -93,6 +105,21 @@ func TestCatalogueAndStarters(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestGeneratedFromLinksMatchesWhatChangesInWelcome(t *testing.T) {
+	welcome := All[len(All)-1]
+	links := Links{Dashboard: "https://drop.example.com", Sites: map[string]string{}}
+	before, err := Build(welcome, links)
+	require.NoError(t, err)
+	links.Sites["issues"] = "https://demo-issues.drop.example.com"
+	after, err := Build(welcome, links)
+	require.NoError(t, err)
+	require.Len(t, after, len(before))
+	for name, data := range before {
+		require.Contains(t, after, name)
+		require.Equal(t, !bytes.Equal(data, after[name]), GeneratedFromLinks(name), name)
 	}
 }
 

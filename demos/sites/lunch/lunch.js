@@ -9,7 +9,7 @@ const places = [
   'Chinatown noodles',
 ]
 const topics = [
-  'What’s your favorite late-night snack?',
+  'What do you reach for as a late-night snack?',
   'What show would you recommend to a friend?',
   'What’s your ideal California road trip?',
   'Which movie could you watch every year?',

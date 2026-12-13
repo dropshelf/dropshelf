@@ -10,7 +10,9 @@ Ingress:        none, because ingress.enabled is false. Route these addresses yo
 Shape:          postgres, {{ .Values.replicaCount }} replicas behind a RollingUpdate
 {{- if .Values.demo.install }}
 Demo gallery:   {{ .Values.config.server.publicBaseURL }}/drops/demo-welcome
-                The dropshelf-demo Job installs the examples once. Remove one with
+                The dropshelf-demo Job installs the examples once. To update existing examples, run
+                kubectl -n {{ .Release.Namespace }} exec deploy/dropshelf -- /dropshelf-server demo install --refresh
+                Remove one with
                 kubectl -n {{ .Release.Namespace }} exec deploy/dropshelf -- /dropshelf-server rm demo-welcome --yes
 {{- end }}
 

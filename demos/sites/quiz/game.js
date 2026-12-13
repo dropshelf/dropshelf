@@ -46,6 +46,7 @@ const bots = [
 ]
 const games = live('roadtrip-games'),
   ballots = live('roadtrip-answers')
+const restart = $('restart')
 let game,
   answers = [],
   busy = false
@@ -99,6 +100,8 @@ function draw() {
   const next = $('advance')
   next.hidden = !canAdvance()
   next.disabled = busy
+  // A host may have resumed the game while a player was deciding.
+  if (restart.open && (next.hidden || finished || isHost())) restart.close()
   $('choices').replaceChildren()
   if (finished) {
     $('number').textContent = 'Final results  /  Place #' + mine
@@ -133,7 +136,7 @@ function draw() {
     $('hint').textContent = 'Answer locked. ' + (solo ? 'Reveal to see how you did.' : answered + ' answered so far.')
   else $('hint').textContent = 'Choose an answer to play.' + (answered ? '  ' + answered + ' answered so far.' : '')
   next.textContent = !isHost()
-    ? 'Take over as host'
+    ? 'Start a new game'
     : !shown
       ? 'Reveal answer'
       : index === questions.length - 1
@@ -167,15 +170,20 @@ async function pick(index, i) {
   const doc = await ballots.put(me.id, { game: gameID(), picks })
   answers = answers.filter((d) => d.id !== me.id).concat(doc)
 }
-$('advance').onclick = action(() =>
-  write(async () => {
-    if (game.index === questions.length || !isHost()) {
-      game = await games.create({ index: 0, shown: false })
-    } else {
-      game = await games.patch(game.id, { index: game.index + (game.shown ? 1 : 0), shown: !game.shown })
-    }
-  }),
-)
+async function newGame() {
+  game = await games.create({ index: 0, shown: false })
+}
+$('advance').onclick = action(() => {
+  if (game.index === questions.length) return write(newGame)
+  if (!isHost()) return restart.showModal()
+  return write(async () => {
+    game = await games.patch(game.id, { index: game.index + (game.shown ? 1 : 0), shown: !game.shown })
+  })
+})
+$('new-game').onclick = action(() => {
+  restart.close()
+  return write(newGame)
+})
 $('share').onclick = action(async () => {
   $('invite').showModal()
   $('address').textContent = location.href

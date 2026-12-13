@@ -97,7 +97,7 @@ const tours = [
     summary: 'Open the same drop in a second tab to see your team’s updates as they happen.',
     steps: [
       ['lunch', 'Try the lunch draw with the sample guests.'],
-      ['photo-wall', 'Add a note or react to a favorite photo.'],
+      ['photo-wall', 'Add a note or react to a photo you like.'],
       ['quiz', 'Play six questions on a US road trip.'],
       ['retro', 'Vote on the most useful idea for the next sprint.'],
     ],

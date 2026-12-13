@@ -34,6 +34,14 @@
   </div>
   <div id="room"></div>
 </main>
+<dialog id="restart" aria-labelledby="restart-title" aria-describedby="restart-warning">
+  <h2 id="restart-title">Start a new game?</h2>
+  <p id="restart-warning">You’ll host from question 1. Everyone’s score will reset to zero.</p>
+  <form method="dialog">
+    <button autofocus>Cancel</button>
+    <button type="button" id="new-game">Start game</button>
+  </form>
+</dialog>
 <dialog id="invite"><form method="dialog"><button aria-label="Close">×</button></form><h2>Join the quiz</h2><canvas id="qr" hidden></canvas><p id="address"></p><button id="copy">Copy link</button><p>Open the link and sign in to play. On localhost, use another tab on this computer.</p></dialog>
 <p role="alert" id="message" hidden></p>
 </body></html>
