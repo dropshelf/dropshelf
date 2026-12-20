@@ -150,10 +150,17 @@ configuration. `oauth: false` makes OpenCode send the token instead of starting 
 }
 ```
 
-For VS Code, set `DROPSHELF_TOKEN` in the environment where VS Code runs, and restart VS Code if it
-was already open. Add the server to `~/.copilot/mcp-config.json` (or `$COPILOT_HOME/mcp-config.json`
-when `COPILOT_HOME` is set), or to `.mcp.json` at the workspace root for one project. Use the braced
-`${DROPSHELF_TOKEN}` form, because VS Code treats bare `$DROPSHELF_TOKEN` as literal text:
+For GitHub Copilot in VS Code, set `DROPSHELF_TOKEN` in the environment where Copilot runs.
+For a remote session, set the variable and edit the configuration on the remote host or in the
+dev container. Restart VS Code if it was already open.
+
+Choose where to add the server:
+
+- For all projects, use `~/.copilot/mcp-config.json`. If you set `COPILOT_HOME`, use
+  `$COPILOT_HOME/mcp-config.json` instead.
+- For one trusted workspace, use `.mcp.json` at the workspace root.
+
+Keep the braces around `DROPSHELF_TOKEN` so VS Code reads the token from the environment:
 
 ```json
 {
@@ -170,10 +177,12 @@ when `COPILOT_HOME` is set), or to `.mcp.json` at the workspace root for one pro
 }
 ```
 
-`"tools": ["*"]` makes every dropshelf tool available. The editor-managed format in
-`.vscode/mcp.json` or the profile `mcp.json` uses a top-level `servers` object, reads the token with
-`${env:DROPSHELF_TOKEN}`, and omits `tools`. Open the profile file with
-**MCP: Open User Configuration**. These steps follow the VS Code 1.148 documentation.
+`"tools": ["*"]` makes every dropshelf tool available. In tests with each file, the Copilot
+runtime in VS Code 1.149.1 called `list_drops` successfully.
+
+If you already use `.vscode/mcp.json` or the profile `mcp.json`, follow the
+[VS Code MCP configuration reference](https://code.visualstudio.com/docs/agents/reference/mcp-configuration#editor-managed-configuration-for-local-harness-compatibility).
+Those files use `servers`, read the token with `${env:DROPSHELF_TOKEN}` and omit `tools`.
 
 For any other client, use the address and the header from the steps above in its MCP settings.
 
