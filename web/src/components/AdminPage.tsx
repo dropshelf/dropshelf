@@ -82,6 +82,11 @@ export default function AdminPage({
       </div>
       <h2 className="sr-only">{title}</h2>
       {children(me.data, heading, tools)}
+      {instance.data?.version && (
+        <footer className="mt-8 border-t border-line pt-3 text-xs text-text-muted">
+          dropshelf <code className="font-mono">{instance.data.version}</code>
+        </footer>
+      )}
     </div>
   )
 }
