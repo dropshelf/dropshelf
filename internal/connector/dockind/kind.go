@@ -65,6 +65,8 @@ func (kind) SecretRequired() bool { return false }
 
 func (kind) ValidateDef(def connector.QueryDef) error {
 	switch {
+	case def.HTTP != nil:
+		return fmt.Errorf("query %s has a path, and its source %s does not call an api", def.Name, def.Source)
 	case def.Docs == nil:
 		return fmt.Errorf("query %s uses source %s, which reads the drop's own documents; give it a collection in place of a source", def.Name, def.Source)
 	case def.As != "":

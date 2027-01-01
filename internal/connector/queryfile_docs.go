@@ -94,7 +94,8 @@ func (q queryYAML) docsKeys() []string {
 	add(present(&q.Where), "where")
 	add(q.OrderBy != nil, "order_by")
 	add(q.Order != nil, "order")
-	add(present(&q.Fields), "fields")
+	// fields is a call's key too: there it keeps keys of the answer.
+	add(present(&q.Fields) && !present(&q.Path), "fields")
 	add(q.GroupBy != nil, "group_by")
 	add(q.Count != nil, "count")
 	add(present(&q.Sum), "sum")

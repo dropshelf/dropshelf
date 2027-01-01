@@ -194,7 +194,11 @@ func TestInstanceReportsConnectors(t *testing.T) {
 	require.True(t, got.Platform.Connectors.Enabled)
 	b, err := json.Marshal(got.Platform)
 	require.NoError(t, err)
-	require.Contains(t, string(b), `"connectors":{"enabled":true,"listedQueries":true}`, "listed queries are on unless switched off")
+	require.Contains(t, string(b), `"connectors":{"enabled":true,"listedQueries":true,"http":{"allowPrivate":true}}`, "listed queries are on unless switched off, and an API on the private network may be added")
+	c.Connectors.HTTP.AllowPrivate, c.Connectors.HTTP.AllowHTTP = false, true
+	b, err = json.Marshal(InstanceFromConfig(c, "1").Platform.Connectors)
+	require.NoError(t, err)
+	require.Contains(t, string(b), `"http":{"allowHttp":true}`, "what an admin may set on an API source is said, so its form can say why a choice is off")
 	c.Connectors.ListedQueries = false
 	require.False(t, InstanceFromConfig(c, "1").Platform.Connectors.ListedQueries)
 }

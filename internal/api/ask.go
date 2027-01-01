@@ -272,10 +272,23 @@ func (h *handlers) askFailure(w http.ResponseWriter, r *http.Request, sq *connec
 	case f == connector.FailedTimeout:
 		problemCode(w, r, http.StatusGatewayTimeout, "timeout", "Query timed out", fmt.Sprintf("Query %s ran longer than source %s allows (%s).", name, src.Name, src.Timeout))
 	case f == connector.FailedTooManyRows, f == connector.FailedTooLarge:
-		problemCode(w, r, http.StatusUnprocessableEntity, "too_large", "Answer too large",
-			fmt.Sprintf("Query %s's answer is larger than source %s allows. Ask with narrower inputs.", name, src.Name))
+		detail := fmt.Sprintf("Query %s's answer is larger than source %s allows. Ask with narrower inputs.", name, src.Name)
+		var read *connector.ReadLimitError
+		if errors.As(err, &read) {
+			detail = fmt.Sprintf("Query %s's answer is larger than this server reads of one answer from an API. Ask with narrower inputs.", name)
+		}
+		problemCode(w, r, http.StatusUnprocessableEntity, "too_large", "Answer too large", detail)
 	case f == connector.FailedSource:
 		problemCode(w, r, http.StatusBadGateway, "source_failed", "Source failed", fmt.Sprintf("Source %s could not answer query %s.", src.Name, name))
+	case f == connector.FailedUpstream:
+		// The same words a page's visitor reads: which way the API failed, never what it said.
+		var ue *connector.UpstreamError
+		_ = errors.As(err, &ue)
+		status, code, title, detail, retry := ue.Told(src.Name)
+		if retry > 0 {
+			w.Header().Set("Retry-After", strconv.Itoa(int(math.Ceil(retry.Seconds()))))
+		}
+		problemCode(w, r, status, code, title, detail)
 	case f == connector.FailedToolNotAllowed:
 		problemCode(w, r, http.StatusForbidden, "blocked", "Query blocked",
 			fmt.Sprintf("Query %s cannot be asked: source %s does not allow the tool it calls, or the tool does not say that it only reads.", name, src.Name))

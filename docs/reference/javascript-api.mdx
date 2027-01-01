@@ -276,12 +276,12 @@ drop declares in `_dropshelf/queries.yaml`:
 
 | Method | Arguments | Returns |
 | --- | --- | --- |
-| `run(name, params?, opts?)` | The query's name; an object of parameter values; `opts.signal` | `Promise<QueryResult>`, or `Promise<CallResult>` for a tool call |
+| `run(name, params?, opts?)` | The query's name; an object of parameter values; `opts.signal` | `Promise<QueryResult>`, or `Promise<CallResult>` for a tool call or a call on a JSON API |
 
 Parameters travel in the query string. A value of `undefined` or `null` is left out, and the query's
-default applies. The page never sends SQL or names a tool. [Company data in a drop](/docs/use/company-data)
-explains the queries file, and [Use an MCP server's data in a drop](/docs/use/mcp-data) explains
-tool calls.
+default applies. The page never sends SQL, names a tool or builds a request. [Company data in a drop](/docs/use/company-data)
+explains the queries file, [Use an MCP server's data in a drop](/docs/use/mcp-data) explains
+tool calls, and [Use a JSON API's data in a drop](/docs/use/http-data) explains calls on an API.
 
 ### QueryResult
 
@@ -304,12 +304,12 @@ answer holds: `json` when they differ or none is set.
 
 ### CallResult
 
-A query that calls an MCP server's tool answers these fields:
+A query that calls an MCP server's tool, or a JSON API, answers these fields:
 
 | Field | Type | Description |
 | --- | --- | --- |
-| `result` | any | What the tool returned: its structured content, or its text, parsed when the text is JSON. |
-| `access` | string | Whose access ran the call: `viewer` for the visitor's own, `none` for a server that asks nobody to sign in. |
+| `result` | any | What the tool returned: its structured content, or its text, parsed when the text is JSON. For a call on a JSON API, the API's answer after the query's `pick` and `fields`. |
+| `access` | string | Whose access ran a tool call: `viewer` for the visitor's own, `none` for a server that asks nobody to sign in. Absent for a call on a JSON API, which runs with the source's own credential. |
 | `fetchedAt` | string | When the server was called, in RFC 3339. |
 | `cachedUntil` | string | When the cached answer expires, in RFC 3339. |
 | `objects()` | function | The result, when it is a list of objects. Otherwise it throws a `TypeError`. |
@@ -327,8 +327,8 @@ In TypeScript, name the type on the call: `run<CallResult>('open_tickets')`.
 | 404 | This version of the drop has no such query, or the instance has connectors off. |
 | 422 | The answer has too many rows or is too large. Aggregate or add a `LIMIT`. |
 | 429 | The drop ran too many queries this minute, 120 by default. Retry after `Retry-After`. |
-| 502 | The source failed. |
-| 503 | The source is answering as many queries as it may. Retry after `Retry-After`. |
+| 502 | The source failed. For a JSON API, the message carries the API's status when it gave an error status. |
+| 503 | The source is answering as many queries as it may, or a JSON API said it is busy. Retry after `Retry-After`. |
 | 504 | The query ran longer than the source allows. |
 
 The error's `code` field names the refusal, so a page can tell them apart without reading the text:
@@ -345,6 +345,13 @@ The error's `code` field names the refusal, so a page can tell them apart withou
 | `rate_limited` | 429 | The drop ran too many queries this minute. |
 | `source_failed` | 502 | The source could not be reached or failed. |
 | `tool_error` | 502 | The MCP server's tool reported an error. |
+| `credential_refused` | 502 | A JSON API answered 401 or 403 to the source's credential. |
+| `upstream_refused` | 502 | A JSON API refused the call with another 4xx status. |
+| `upstream_failed` | 502 | A JSON API failed, or could not be reached. |
+| `upstream_redirect` | 502 | A JSON API answered with a redirect, which dropshelf does not follow. |
+| `not_json` | 502 | A JSON API's answer is not JSON. |
+| `address_refused` | 502 | The address of a JSON API source is not one the server may call. |
+| `upstream_busy` | 503 | A JSON API is answering as many calls as it will. Retry after `Retry-After`. |
 | `busy` | 503 | The source is answering as many queries as it may. |
 | `timeout` | 504 | The query ran longer than the source allows. |
 

@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, expect, test, vi } from 'vitest'
 import { Route, Routes } from 'react-router'
 import AdminConnectors from './AdminConnectors'
-import { connectorServer, mcpSource, salesSource } from '../test/connectorServer'
+import { connectorServer, httpSource, mcpSource, salesSource } from '../test/connectorServer'
 import { renderApp } from '../test/render'
 import type { ConnectorSource } from '../api/types'
 
@@ -97,4 +97,50 @@ test('with only such sources chosen there is nothing to check', async () => {
   const user = userEvent.setup()
   await user.click(await screen.findByRole('checkbox', { name: 'Select vault' }))
   expect(within(screen.getByRole('region', { name: 'Selection' })).getByRole('button', { name: 'Check again' })).toBeDisabled()
+})
+
+test('Add source offers an HTTP API beside a database and an MCP server, and opens its form', async () => {
+  connectorServer({ sources: [salesSource()] })
+  page()
+  await userEvent.click(await screen.findByRole('button', { name: 'Add source' }))
+  const dialog = screen.getByRole('dialog', { name: 'Add source' })
+  expect(within(dialog).getAllByRole('link').map((l) => l.textContent)).toEqual(['Database Postgres or Snowflake, with grants', 'MCP server Each member signs in to it', 'HTTP API A JSON API behind one credential, with grants'])
+  await userEvent.click(within(dialog).getByRole('link', { name: /HTTP API/ }))
+  expect(await screen.findByRole('dialog', { name: 'Add HTTP API' })).toBeInTheDocument()
+})
+
+test('APIs are listed in a group of their own, by how they sign in and what they hold', async () => {
+  connectorServer({ sources: [salesSource(), mcpSource(), httpSource(), httpSource({ id: 'API2', name: 'status-page', grants: [], usage: { grants: 0, drops: 0, waiting: 0, errorsDay: 0, grantQueries: [] } }, { auth: 'none', baseUrl: 'https://status.example.com' })] })
+  page()
+  const apis = await screen.findByRole('table', { name: 'HTTP APIs' })
+  expect(within(apis).getAllByRole('columnheader').map((h) => h.textContent).filter(Boolean)).toEqual(['Name', 'Sign-in', 'Grants', 'Drops', 'Waiting', 'Blocked', 'Errors today'])
+  const row = within(apis).getByRole('link', { name: 'github' }).closest('tr') as HTMLElement
+  expect(within(row).getByText('Bearer token')).toBeInTheDocument()
+  expect(within(row).getByRole('link', { name: '2 grants on github' })).toHaveAttribute('href', '/admin/connectors/sources/github/grants')
+  const open = within(apis).getByRole('link', { name: 'status-page' }).closest('tr') as HTMLElement
+  expect(within(open).getByText('No sign-in')).toBeInTheDocument()
+  expect(within(open).getByText(/Admins only/)).toBeInTheDocument()
+  expect(within(screen.getByRole('table', { name: 'Databases' })).queryByRole('link', { name: 'github' })).not.toBeInTheDocument()
+  expect(screen.queryByRole('table', { name: 'Other sources' })).not.toBeInTheDocument()
+})
+
+test("an API's page has a database's tabs, and says how it signs in and where it is", async () => {
+  connectorServer({ sources: [httpSource()] })
+  page('/admin/connectors/sources/github')
+  expect(await screen.findByRole('heading', { name: 'github' })).toBeInTheDocument()
+  expect(screen.getByText('HTTP API', { selector: 'p' })).toBeInTheDocument()
+  expect(screen.getByText('Bearer token · https://api.github.com')).toBeInTheDocument()
+  expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual(['Grants', 'Queries', 'Connection', 'Limits'])
+  expect(screen.getByRole('button', { name: 'Check the queries on github again' })).toBeInTheDocument()
+  await userEvent.click(screen.getByRole('tab', { name: 'Connection' }))
+  expect(await screen.findByLabelText('Base address')).toHaveValue('https://api.github.com')
+  await userEvent.click(screen.getByRole('tab', { name: 'Limits' }))
+  expect(await screen.findByLabelText('Calls at once')).toHaveValue('4')
+})
+
+test("deleting an API says its credential and grants go with it", async () => {
+  connectorServer({ sources: [httpSource({ usage: { grants: 2, drops: 0, waiting: 0, errorsDay: 0, grantQueries: [] } })] })
+  page('/admin/connectors/sources/github')
+  await userEvent.click(await screen.findByRole('button', { name: 'Delete source…' }))
+  expect(within(screen.getByRole('dialog')).getByText('Its credential and grants go with it. This cannot be undone.')).toBeInTheDocument()
 })

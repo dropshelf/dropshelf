@@ -198,3 +198,104 @@ func TestInstructionsNameTheCallFlow(t *testing.T) {
 	require.Contains(t, instr, "tool")
 	require.Contains(t, instr, "SQL runs as its publisher, MCP tools as each visitor", "the two kinds of source run under different access")
 }
+
+func newHarnessAPI(t *testing.T) *harness {
+	t.Helper()
+	return newHarnessOpts(t, harnessOpts{connectors: true, api: true})
+}
+
+func TestListSourcesShowsAnAPI(t *testing.T) {
+	h := newHarnessAPI(t)
+	find := func(user string) map[string]any {
+		res := call(t, h.session(t, user), "list_sources", nil)
+		require.False(t, res.IsError, text(res))
+		for _, s := range res.StructuredContent.(map[string]any)["sources"].([]any) {
+			if m := s.(map[string]any); m["name"] == "issues-api" {
+				return m
+			}
+		}
+		return nil
+	}
+	alice := find("alice")
+	require.NotNil(t, alice)
+	require.Equal(t, "http", alice["kind"])
+	require.NotEmpty(t, alice["baseUrl"])
+	require.Equal(t, "Issues only.", alice["note"])
+	require.Equal(t, "https://docs.example.com/api", alice["docs"])
+	require.Len(t, alice["scope"].(map[string]any)["scope"], 3, "the methods and paths their grants name")
+	require.Nil(t, find("bob"), "an API is shown to those a grant names")
+}
+
+func TestDescribeSourceOnAnAPIIsWhatTheCallerMayCall(t *testing.T) {
+	h := newHarnessAPI(t)
+	res := call(t, h.session(t, "alice"), "describe_source", map[string]any{"name": "issues-api"})
+	require.False(t, res.IsError, text(res))
+	require.Contains(t, text(res), "issues-api: an API at ")
+	require.Contains(t, text(res), "3 paths you may call")
+	out := res.StructuredContent.(map[string]any)
+	require.Equal(t, "Issues only.", out["note"])
+	require.Equal(t, map[string]any{"method": "GET", "path": "/items"}, out["scope"].(map[string]any)["scope"].([]any)[0])
+
+	res = call(t, h.session(t, "bob"), "describe_source", map[string]any{"name": "issues-api"})
+	require.True(t, res.IsError)
+	require.Contains(t, text(res), "no such source")
+}
+
+func TestRunQueryTriesACall(t *testing.T) {
+	h := newHarnessAPI(t)
+	s := h.session(t, "alice")
+	res := call(t, s, "run_query", map[string]any{"source": "issues-api", "path": "/items", "fields": []any{"title"}})
+	require.False(t, res.IsError, text(res))
+	require.Contains(t, text(res), "GET /items answered on issues-api")
+	require.Equal(t, []any{map[string]any{"title": "first"}, map[string]any{"title": "second"}, map[string]any{"title": "third"}}, res.StructuredContent.(map[string]any)["result"])
+
+	res = call(t, s, "run_query", map[string]any{"source": "issues-api", "method": "POST", "path": "/echo", "query": map[string]any{"a": 1}, "body": map[string]any{"jql": "x"}})
+	require.False(t, res.IsError, text(res))
+	require.Contains(t, text(res), "POST /echo answered on issues-api")
+
+	res = call(t, s, "run_query", map[string]any{"source": "issues-api", "path": "/items", "params": map[string]any{"a": "1"}})
+	require.True(t, res.IsError)
+	require.Contains(t, text(res), "written out")
+
+	res = call(t, s, "run_query", map[string]any{"source": "issues-api", "path": "/other"})
+	require.True(t, res.IsError)
+	require.Contains(t, text(res), "calls GET /other, which your grants on source issues-api do not cover")
+
+	res = call(t, s, "run_query", map[string]any{"source": "issues-api", "path": "/status/500"})
+	require.True(t, res.IsError)
+	require.Equal(t, "upstream_failed", res.StructuredContent.(map[string]any)["code"])
+
+	for _, both := range []map[string]any{
+		{"source": "issues-api", "path": "/items", "sql": "SELECT 1"},
+		{"source": "issues-api", "path": "/items", "tool": "whoami"},
+	} {
+		res = call(t, s, "run_query", both)
+		require.True(t, res.IsError)
+		require.Contains(t, text(res), "one of sql, tool or path")
+	}
+	// What belongs to another way of asking is refused, never dropped: a call sent without the
+	// args someone gave it would be another call.
+	for name, mixed := range map[string]map[string]any{
+		"args with a path":   {"source": "issues-api", "method": "POST", "path": "/echo", "args": map[string]any{"q": "x"}},
+		"a body with sql":    {"source": "sales", "sql": "SELECT 1 AS one", "body": map[string]any{"q": "x"}},
+		"a query with sql":   {"source": "sales", "sql": "SELECT 1 AS one", "query": map[string]any{"a": 1}},
+		"fields with a tool": {"source": "issues-api", "tool": "whoami", "fields": []any{"id"}},
+		"a method alone":     {"source": "sales", "sql": "SELECT 1 AS one", "method": "POST"},
+		"params with a tool": {"source": "issues-api", "tool": "whoami", "params": map[string]any{"q": "x"}},
+	} {
+		res = call(t, s, "run_query", mixed)
+		require.True(t, res.IsError, name)
+		require.Regexp(t, "go(es)? with|are for", text(res), name)
+	}
+	// An empty args, which some clients send with every call, is no argument of another way.
+	res = call(t, s, "run_query", map[string]any{"source": "issues-api", "path": "/items", "args": map[string]any{}})
+	require.False(t, res.IsError, text(res))
+	res = call(t, h.session(t, "bob"), "run_query", map[string]any{"source": "issues-api", "path": "/items"})
+	require.True(t, res.IsError)
+	require.Contains(t, text(res), "no such source")
+}
+
+func TestInstructionsNameAnAPICall(t *testing.T) {
+	instr := Instructions(api.InstanceRepr{Platform: api.PlatformRepr{Connectors: api.PlatformConnectorsRepr{Enabled: true}}})
+	require.Contains(t, instr, "an API call")
+}

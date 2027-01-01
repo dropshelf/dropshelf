@@ -1,0 +1,18 @@
+<!doctype html><html lang="en-US">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><script src="./links.js"></script>
+<title>Service status · Bayview</title><link rel="stylesheet" href="fonts.css"><link rel="stylesheet" href="status.css"></head>
+<body>
+<header><div class="brand"><svg width="32" height="24" viewBox="0 0 32 24" fill="#07746b" aria-hidden="true"><path d="M0 22 13 2h8L8 22zm11 0L23 4l4 6-8 12zm11 0 6-9 4 9z"/></svg>Bayview</div><span class="subtitle">Status</span><a data-demo="welcome">All demos ↗</a></header>
+<main>
+<div class="top"><div><h1>Service status</h1><div id="origin" role="status">Calling the demo status API…</div></div>
+<button id="refresh" class="plain" aria-label="Refresh" title="Refresh"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 4v6h-6M4 20v-6h6M20 10a8.2 8.2 0 0 0-15-2m-1 6a8.2 8.2 0 0 0 15 2"/></svg></button></div>
+<p id="error" role="alert" hidden></p>
+<section id="overall" aria-live="polite"></section>
+<div class="grid">
+<section aria-labelledby="servicesTitle"><h2 id="servicesTitle">Services</h2><ul id="services" aria-busy="true"></ul></section>
+<section aria-labelledby="incidentsTitle"><div class="heading"><h2 id="incidentsTitle">Incidents</h2><span id="chosen"></span></div>
+<ol id="incidents" aria-busy="true"></ol>
+<a id="follow" data-demo="incident">Replay the pairing incident ↗</a></section>
+</div>
+<footer id="source"></footer>
+</main><script type="module" src="status.js"></script></body></html>

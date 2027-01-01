@@ -28,12 +28,16 @@ const (
 	QueryBlocked  = "blocked"
 )
 
-// ScopeEntry is a schema, or one table or view in it. Database is set on Snowflake and empty on
-// Postgres (design section 6.6).
+// ScopeEntry is one thing a grant admits, as its source's kind reads it. For a database it is a
+// schema, or one table or view in it; Database is set on Snowflake and empty on Postgres (design
+// section 6.6). For a source that is an API it is a method and a path pattern, and the database's
+// fields are empty.
 type ScopeEntry struct {
 	Database string `json:"database,omitempty"`
-	Schema   string `json:"schema"`
+	Schema   string `json:"schema,omitempty"`
 	Table    string `json:"table,omitempty"`
+	Method   string `json:"method,omitempty"`
+	Path     string `json:"path,omitempty"`
 }
 
 // Grant kinds (grants addendum, section 2): a person by email, or every member; package connector
@@ -141,7 +145,10 @@ type DropQuery struct {
 	Args json.RawMessage
 	// Docs is a read of one of the drop's own collections, as the JSON its kind wrote: the row of
 	// the built-in documents source has this and neither SQL nor Tool.
-	Docs         json.RawMessage
+	Docs json.RawMessage
+	// Request is a request to an API, as the JSON its kind wrote: the row of a source that calls
+	// one has this and none of the three above.
+	Request      json.RawMessage
 	Params       json.RawMessage
 	ViewerParams []string
 	// Cache is the query's own cache time; nil means the source's default.
@@ -206,7 +213,9 @@ type ServedQuery struct {
 	// Tool is the tool a call names, empty for a statement.
 	Tool             string
 	Relations, Named json.RawMessage
-	BoundTo          []GrantRef
+	// Request is the request a query on a source that calls an API makes; nil for any other.
+	Request json.RawMessage
+	BoundTo []GrantRef
 }
 
 // SourceUsage is a source's footprint on the admin's list: the drops out of the trash with a kept
@@ -240,6 +249,8 @@ type ApprovalRow struct {
 	Tool string
 	// Docs is the read of a collection, from the same version as SQL; nil for a statement or a call.
 	Docs json.RawMessage
+	// Request is the request to an API, from the same version as SQL; nil for any other query.
+	Request json.RawMessage
 	// BoundTo is what the query runs under, from the same version as SQL.
 	BoundTo []GrantRef
 	// Stats7d sums the seven days up to ApprovalListOptions.Now.

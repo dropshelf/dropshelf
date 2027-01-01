@@ -494,6 +494,23 @@ type ConnectorsConfig struct {
 	Defaults ConnectorDefaults `yaml:"defaults"`
 	// Sources that are MCP servers.
 	MCP ConnectorsMCPConfig `yaml:"mcp"`
+	// Sources that are JSON APIs a drop reads over HTTP.
+	HTTP ConnectorsHTTPConfig `yaml:"http"`
+}
+
+// ConnectorsHTTPConfig is the instance's settings for sources that are JSON APIs read over HTTP.
+type ConnectorsHTTPConfig struct {
+	// Whether an admin may connect an API at an `http://` address. Off, a source's base address must be
+	// `https://`. Turn it on only for APIs inside your own network that are served without TLS:
+	// the source's credential is sent to the address as it is.
+	AllowHTTP bool `yaml:"allowHTTP"`
+	// Whether an admin may mark a source as inside your network, which lets it reach private
+	// addresses. Off, a source at a private address is refused whatever it was saved with.
+	// Loopback, link-local and cloud metadata addresses are refused either way.
+	AllowPrivate bool `yaml:"allowPrivate"`
+	// The most read from an API's answer, after decompression and before a query narrows it, at
+	// most `50MB`. A source's own limit caps what is returned after that.
+	MaxResponseBytes Bytes `yaml:"maxResponseBytes"`
 }
 
 // ConnectorsMCPConfig is the instance's settings for sources that are MCP servers.
@@ -623,9 +640,10 @@ func Default() *Config {
 			Heartbeat: Duration(25 * time.Second), ReplayBufferBytes: Bytes(32 << 20), SubscriberQueue: 256,
 		},
 			Assets: PlatformAssetsConfig{MaxFileBytes: Bytes(25 << 20), MaxBytesPerDrop: Bytes(500 << 20), WritesPerMinutePerMember: 30}},
-		Connectors: ConnectorsConfig{CacheBytes: Bytes(64 << 20), RunsPerMinutePerDrop: 120, ListedQueries: true, Defaults: ConnectorDefaults{
-			Cache: Duration(15 * time.Minute), MinCache: Duration(time.Minute), Timeout: Duration(30 * time.Second),
-			MaxRows: 10000, MaxConcurrent: 4, MaxBytes: Bytes(5 << 20)}},
+		Connectors: ConnectorsConfig{CacheBytes: Bytes(64 << 20), RunsPerMinutePerDrop: 120, ListedQueries: true,
+			HTTP: ConnectorsHTTPConfig{AllowPrivate: true, MaxResponseBytes: Bytes(8 << 20)}, Defaults: ConnectorDefaults{
+				Cache: Duration(15 * time.Minute), MinCache: Duration(time.Minute), Timeout: Duration(30 * time.Second),
+				MaxRows: 10000, MaxConcurrent: 4, MaxBytes: Bytes(5 << 20)}},
 		Slugs: SlugsConfig{Reserved: []string{
 			"www", "api", "admin", "mail", "static", "assets", "docs", "status", "auth", "login", "logout",
 			"signin", "sso", "oauth", "account", "accounts", "secure", "security", "password", "mcp", "cli",

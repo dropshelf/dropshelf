@@ -250,6 +250,10 @@ func (a *app) matchConnectors(st *migrate.State) (notes []string) {
 			notes = append(notes, fmt.Sprintf("cannot use %s, a source of kind %s this version of the CLI does not know: %s, then scan again", s.Name, s.Kind, updateCLI))
 			continue
 		}
+		if s.Kind == kindHTTP {
+			// An API answers neither for a database nor for an MCP server.
+			continue
+		}
 		x := migrate.InstanceSource{Name: s.Name, SQL: s.Kind == kindSQL}
 		if x.SQL {
 			sources = append(sources, x)
@@ -455,6 +459,11 @@ func (a *app) otherSources(st *migrate.State, id, answer string) ([]string, erro
 	var sources []migrate.InstanceSource
 	for _, s := range list {
 		if !knownKind(s.Kind) {
+			continue
+		}
+		if s.Kind == kindHTTP {
+			// An API answers neither for a database nor for an MCP server: its name is no answer, and
+			// the next scan would forget one that was taken.
 			continue
 		}
 		names = append(names, s.Name)

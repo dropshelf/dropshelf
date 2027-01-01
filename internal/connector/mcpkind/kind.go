@@ -65,6 +65,8 @@ func (kind) SecretRequired() bool { return false }
 
 func (kind) ValidateDef(def connector.QueryDef) error {
 	switch {
+	case def.HTTP != nil:
+		return fmt.Errorf("query %s has a path, and its source %s does not call an api", def.Name, def.Source)
 	case def.SQL != "":
 		return fmt.Errorf("query %s has sql, and its source %s calls tools; give it a tool and args", def.Name, def.Source)
 	case def.As != "":

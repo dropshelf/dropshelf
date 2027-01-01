@@ -57,6 +57,17 @@ type PlatformConnectorsRepr struct {
 	// ListedQueries is whether a query a drop lists can be found and asked by members' agents. It is
 	// left out when they cannot, as an instance built before it leaves it out.
 	ListedQueries bool `json:"listedQueries,omitempty"`
+	// HTTP is what an admin may set on a source that is an API, with connectors on.
+	HTTP *PlatformConnectorsHTTPRepr `json:"http,omitempty"`
+}
+
+// PlatformConnectorsHTTPRepr is the instance's rules for sources that are APIs, which the form for
+// one reads to say why a choice is off.
+type PlatformConnectorsHTTPRepr struct {
+	// AllowHTTP is whether a base address may be http://, with no TLS.
+	AllowHTTP bool `json:"allowHttp,omitempty"`
+	// AllowPrivate is whether a source may be marked as on the private network.
+	AllowPrivate bool `json:"allowPrivate,omitempty"`
 }
 
 // PlatformAssetsRepr is uploaded assets (design 2026-10-04 section 14): whether they are on, and the
@@ -144,7 +155,7 @@ func InstanceFromConfig(cfg *config.Config, version string) InstanceRepr {
 		presets = append(presets, p.String())
 	}
 	platform := PlatformRepr{DB: PlatformDBRepr{Enabled: cfg.Platform.DB.Enabled}, Assets: PlatformAssetsRepr{Enabled: cfg.Platform.Assets.Enabled},
-		Connectors: PlatformConnectorsRepr{Enabled: cfg.Connectors.Enabled, ListedQueries: cfg.Connectors.Enabled && cfg.Connectors.ListedQueries}}
+		Connectors: PlatformConnectorsRepr{Enabled: cfg.Connectors.Enabled, ListedQueries: cfg.Connectors.Enabled && cfg.Connectors.ListedQueries, HTTP: connectorsHTTP(cfg)}}
 	if fl := cfg.Platform.Assets; fl.Enabled {
 		platform.Assets.Limits = &PlatformAssetsLimitsRepr{MaxFileBytes: int64(fl.MaxFileBytes), MaxBytesPerDrop: int64(fl.MaxBytesPerDrop),
 			WritesPerMinutePerMember: fl.WritesPerMinutePerMember}
@@ -187,4 +198,12 @@ func (h *handlers) instance(w http.ResponseWriter, r *http.Request) {
 // operator has turned it on (visibility.allowPrivate).
 type VisibilityRulesRepr struct {
 	AllowPrivate bool `json:"allowPrivate"`
+}
+
+// connectorsHTTP is the instance's rules for API sources, nil with connectors off.
+func connectorsHTTP(cfg *config.Config) *PlatformConnectorsHTTPRepr {
+	if !cfg.Connectors.Enabled {
+		return nil
+	}
+	return &PlatformConnectorsHTTPRepr{AllowHTTP: cfg.Connectors.HTTP.AllowHTTP, AllowPrivate: cfg.Connectors.HTTP.AllowPrivate}
 }

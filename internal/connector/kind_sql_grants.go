@@ -22,6 +22,9 @@ func (sqlKind) ValidateScope(g store.SourceGrant) error {
 		return errors.New("Choose what " + key + " may read: everything, or schemas and tables.") //nolint:staticcheck // shown to the admin as is
 	}
 	for _, e := range g.Scope {
+		if e.Method != "" || e.Path != "" {
+			return errors.New("A database's grant names schemas and tables, not methods and paths.") //nolint:staticcheck // shown to the admin as is
+		}
 		if e.Schema == "" {
 			return errors.New("Every scope entry names a schema.") //nolint:staticcheck // shown to the admin as is
 		}

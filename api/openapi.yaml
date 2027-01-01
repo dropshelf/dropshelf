@@ -255,6 +255,40 @@ components:
                     minimum: 1
                     type: integer
             type: object
+        CallRequest:
+            properties:
+                body:
+                    description: The JSON body of a POST.
+                    type: object
+                bodyText:
+                    description: The body once more, as indented JSON text with every number as written.
+                    type: string
+                fields:
+                    description: The keys kept of the answer, or of each item of a list.
+                    items:
+                        type: string
+                    type: array
+                method:
+                    enum:
+                        - GET
+                        - POST
+                    type: string
+                path:
+                    description: The path added to the source's base address. A {{name}} segment is filled from a parameter.
+                    type: string
+                pick:
+                    description: A dotted path into the answer; the rest is dropped.
+                    type: string
+                query:
+                    description: The query string, as names and values.
+                    type: object
+                queryText:
+                    description: The query once more, as indented JSON text with every number as written. A browser rounds a number wider than 2^53.
+                    type: string
+            required:
+                - method
+                - path
+            type: object
         CatalogRelation:
             properties:
                 columns:
@@ -579,7 +613,7 @@ components:
                     format: date-time
                     type: string
                 driver:
-                    description: postgres, snowflake, mcp or documents.
+                    description: postgres, snowflake, mcp, http or documents.
                     type: string
                 grants:
                     items:
@@ -593,7 +627,7 @@ components:
                     description: The source id.
                     type: string
                 kind:
-                    description: sql for a database, mcp for an MCP server, documents for the built-in source.
+                    description: sql for a database, mcp for an MCP server, http for an API, documents for the built-in source.
                     type: string
                 maxBytes:
                     format: int64
@@ -606,7 +640,7 @@ components:
                     description: The name queries files use.
                     type: string
                 secret:
-                    description: set, or env:NAME when the credential is read from the server's environment. Empty for an MCP server with no client secret.
+                    description: set, or env:NAME when the credential is read from the server's environment. Empty for an MCP server with no client secret, and for an API that asks for no sign-in.
                     type: string
                 timeout:
                     description: A duration such as 30s.
@@ -645,9 +679,10 @@ components:
                     description: A duration.
                     type: string
                 config:
+                    description: 'The driver''s fields. For http: baseUrl, auth (none, bearer, basic or header), user for basic, header for header, headers, private, rootCert, checkPath, note and docs.'
                     type: object
                 driver:
-                    description: postgres or snowflake.
+                    description: postgres, snowflake, mcp or http.
                     type: string
                 grants:
                     items:
@@ -668,7 +703,7 @@ components:
                     description: Lower-case letters, digits, _ and -.
                     type: string
                 secret:
-                    description: The credential, or ${DROPSHELF_CONNECTOR_NAME}.
+                    description: 'The credential, or ${DROPSHELF_CONNECTOR_NAME}. An API''s credential is typed: it takes no reference. Changing where an API''s credential is sent, or a source''s driver, needs the credential typed again.'
                     type: string
                 timeout:
                     description: A duration.
@@ -680,7 +715,7 @@ components:
                     description: How many of them the grants together admit directly.
                     type: integer
                 error:
-                    description: The database's words when ok is false.
+                    description: The source's words when ok is false.
                     type: string
                 ok:
                     type: boolean
@@ -690,6 +725,12 @@ components:
                 roleWider:
                     description: The role can read more than the grants admit, and no grant is everything; the role is the hard limit.
                     type: boolean
+                status:
+                    description: 'For an API: the status it answered the check with.'
+                    type: integer
+                tookMs:
+                    description: 'For an API: how long the answer took, in milliseconds.'
+                    type: integer
                 tools:
                     description: 'For an MCP server: every tool it offers, read with your own connection. The counts below are for a database.'
                     items:
@@ -1133,6 +1174,9 @@ components:
                     type: string
                 reason:
                     type: string
+                request:
+                    $ref: '#/components/schemas/CallRequest'
+                    description: 'For a query on an API: the request it sends.'
                 runs7d:
                     $ref: '#/components/schemas/QueryStats'
                 source:
@@ -1426,6 +1470,16 @@ components:
                                 enabled:
                                     description: 'Whether a drop may read company data through connector sources: a deploy may carry _dropshelf/queries.yaml and drop hosts serve /_dropshelf/connect. Off means the queries file is refused and the routes answer 404.'
                                     type: boolean
+                                http:
+                                    description: The instance's rules for sources that are APIs. Left out with connectors off.
+                                    properties:
+                                        allowHttp:
+                                            description: Whether an API source's base address may be http://, with no TLS.
+                                            type: boolean
+                                        allowPrivate:
+                                            description: Whether an API source may be marked as on the private network.
+                                            type: boolean
+                                    type: object
                                 listedQueries:
                                     description: Whether a query that a drop lists can be found and asked by members' agents. Left out when they cannot, which is always so with connectors off.
                                     type: boolean
@@ -1578,11 +1632,12 @@ components:
                         $ref: '#/components/schemas/ListedQueryInput'
                     type: array
                 kind:
-                    description: sql for a statement on a database, mcp for a call on an MCP server, documents for a read of the drop's own documents.
+                    description: sql for a statement on a database, mcp for a call on an MCP server, documents for a read of the drop's own documents, http for a call on an API.
                     enum:
                         - sql
                         - mcp
                         - documents
+                        - http
                     type: string
                 query:
                     description: The query's name within its drop.
@@ -1782,6 +1837,9 @@ components:
                         - token
                         - none
                     type: string
+                baseUrl:
+                    description: 'For an API: the address every call''s path is added to.'
+                    type: string
                 cacheDefault:
                     description: How long an answer is cached when the query names no cache, such as 15m.
                     type: string
@@ -1791,6 +1849,9 @@ components:
                 connected:
                     description: 'For an MCP server: whether you are connected to it, or true when it asks nobody to sign in. A query that calls its tools runs with your own connection.'
                     type: boolean
+                docs:
+                    description: 'For an API: a link to its documentation.'
+                    type: string
                 driver:
                     type: string
                 grants:
@@ -1799,12 +1860,15 @@ components:
                         $ref: '#/components/schemas/SourceGrant'
                     type: array
                 kind:
-                    description: sql for a database, mcp for an MCP server.
+                    description: sql for a database, mcp for an MCP server, http for an API.
                     type: string
                 maxRows:
                     description: The most rows an answer may have; a query answering more is refused, never cut.
                     type: integer
                 name:
+                    type: string
+                note:
+                    description: 'For an API: what the admin wrote for whoever writes its calls.'
                     type: string
                 scope:
                     $ref: '#/components/schemas/Scope'
@@ -2202,7 +2266,7 @@ components:
                     format: date-time
                     type: string
                 result:
-                    description: 'For a tool call: what the tool returned. A statement answers columns and rows.'
+                    description: 'For a tool call: what the tool returned. For a call on an API: its answer, after pick and fields. A statement answers columns and rows.'
                 rows:
                     items:
                         items: {}
@@ -2257,6 +2321,9 @@ components:
                 reason:
                     description: An admin's reason, or why it was blocked.
                     type: string
+                request:
+                    $ref: '#/components/schemas/CallRequest'
+                    description: 'For a query on an API: the request it sends.'
                 source:
                     properties:
                         id:
@@ -2425,18 +2492,26 @@ components:
                 - all
             type: object
         ScopeEntry:
+            description: 'One thing a grant admits: a schema or a table on a database, or a method and a path pattern on an API.'
             properties:
                 database:
                     description: Snowflake only.
                     type: string
+                method:
+                    description: 'On an API: the method a call may use.'
+                    enum:
+                        - GET
+                        - POST
+                    type: string
+                path:
+                    description: 'On an API: the paths a call may name, as a pattern. * stands for one segment, and ** at the end for everything below.'
+                    type: string
                 schema:
-                    description: A schema; alone, everything in it.
+                    description: 'On a database: a schema; alone, everything in it.'
                     type: string
                 table:
                     description: One table or view in the schema.
                     type: string
-            required:
-                - schema
             type: object
         ServerProbe:
             properties:
@@ -3475,7 +3550,7 @@ paths:
             summary: Check a source's queries again
     /api/v1/admin/connectors/{id}/test:
         post:
-            description: Admin only. Signs in, reads the catalog afresh and counts the tables and views the role can read against those its grants together admit directly. A source that does not answer is ok false with the database's words in error, not an error response.
+            description: Admin only. Signs in, reads the catalog afresh and counts the tables and views the role can read against those its grants together admit directly. A source that does not answer is ok false with the database's words in error, not an error response. For an API it sends one GET to the source's check path, or to the base address, with the credential, and answers the status and how long it took.
             operationId: testConnectorSource
             parameters:
                 - description: The source id.
@@ -4810,7 +4885,7 @@ paths:
             summary: Sources you may use
     /api/v1/connectors/{name}:
         get:
-            description: The tables and views the caller's scope admits directly, with columns and types, so a query can be written against real names. A table a scope admits only through a view is not listed. Never rows. 404 for a source the caller may not use.
+            description: 'The tables and views the caller''s scope admits directly, with columns and types, so a query can be written against real names. A table a scope admits only through a view is not listed. Never rows. For an API: its base address, the admin''s note, a link to its documentation, and the methods and paths the caller''s grants admit. 404 for a source the caller may not use.'
             operationId: describeSource
             parameters:
                 - description: The source's name.
@@ -4825,16 +4900,28 @@ paths:
                         application/json:
                             schema:
                                 properties:
+                                    baseUrl:
+                                        description: 'For an API: the address every call''s path is added to.'
+                                        type: string
+                                    docs:
+                                        description: 'For an API: a link to its documentation.'
+                                        type: string
                                     driver:
                                         type: string
                                     kind:
                                         type: string
                                     name:
                                         type: string
+                                    note:
+                                        description: 'For an API: what the admin wrote for whoever writes its calls.'
+                                        type: string
                                     relations:
                                         items:
                                             $ref: '#/components/schemas/CatalogRelation'
                                         type: array
+                                    scope:
+                                        $ref: '#/components/schemas/Scope'
+                                        description: 'For an API: the methods and paths your grants admit.'
                                     tools:
                                         description: 'For an MCP server: the tools a query may call, with their argument schemas, read with your own connection.'
                                         items:
@@ -4844,7 +4931,7 @@ paths:
                                     - name
                                     - driver
                                 type: object
-                    description: The scope's catalog, or for an MCP server its tools.
+                    description: The scope's catalog, for an MCP server its tools, or for an API what the caller may call.
                 "401":
                     content:
                         application/problem+json:
@@ -4878,7 +4965,7 @@ paths:
             summary: What a source holds
     /api/v1/connectors/{name}/run:
         post:
-            description: Runs one SELECT on a source the caller may use, checked as a deploy checks a query (the caller's scope, a view's tables read only through it, read-only, denied functions), at most 100 rows, never cached. :name placeholders take string values from params; viewer parameters are the caller's own. For writing a drop's queries before deploying them.
+            description: 'Runs one SELECT on a source the caller may use, checked as a deploy checks a query (the caller''s scope, a view''s tables read only through it, read-only, denied functions), at most 100 rows, never cached. :name placeholders take string values from params; viewer parameters are the caller''s own. For writing a drop''s queries before deploying them. On an API it sends one call instead: a GET on a path the caller''s grants cover, or a POST where a grant of the caller''s covers it and serves new queries at once. The call is sent once, with the source''s credential, and never cached.'
             operationId: runQuery
             parameters:
                 - description: The source's name.
@@ -4895,10 +4982,33 @@ paths:
                                 args:
                                     description: The tool's arguments.
                                     type: object
+                                body:
+                                    description: 'For an API: the JSON body of a POST.'
+                                    type: object
+                                fields:
+                                    description: 'For an API: the keys to keep of the answer, or of each item of a list.'
+                                    items:
+                                        type: string
+                                    type: array
+                                method:
+                                    description: 'For an API: the call''s method; GET when omitted.'
+                                    enum:
+                                        - GET
+                                        - POST
+                                    type: string
                                 params:
                                     additionalProperties:
                                         type: string
-                                    description: Values for its placeholders.
+                                    description: 'For a statement: values for its placeholders. A call on an API takes none: its values are written out in path, query and body.'
+                                    type: object
+                                path:
+                                    description: 'For an API: the call''s path, added to the source''s base address.'
+                                    type: string
+                                pick:
+                                    description: 'For an API: a dotted path into the answer, such as data.items; the rest is dropped.'
+                                    type: string
+                                query:
+                                    description: 'For an API: the call''s query string, as names and values. A list repeats the name.'
                                     type: object
                                 sql:
                                     description: One SELECT in the source's dialect.
@@ -4907,7 +5017,7 @@ paths:
                                     description: 'For an MCP server: one of the tools the source allows. It runs once with your own connection.'
                                     type: string
                             type: object
-                description: The statement, or for an MCP server the tool and its args.
+                description: The statement, for an MCP server the tool and its args, or for an API the call.
                 required: true
             responses:
                 "200":
@@ -4921,7 +5031,7 @@ paths:
                         application/problem+json:
                             schema:
                                 $ref: '#/components/schemas/Problem'
-                    description: The statement was refused, or a parameter is missing; the detail says why.
+                    description: The statement or the call was refused, or a parameter is missing; the detail says why.
                 "401":
                     content:
                         application/problem+json:
@@ -4951,7 +5061,7 @@ paths:
                         application/problem+json:
                             schema:
                                 $ref: '#/components/schemas/Problem'
-                    description: The source failed; the detail is the database's message.
+                    description: The source failed; the detail is the database's message. For an API, code says which way (credential_refused, upstream_refused, upstream_redirect, upstream_failed, not_json or address_refused) and the detail ends with what the API said, when it said anything; source_failed is a pick that found nothing in the answer.
                 "503":
                     content:
                         application/problem+json:

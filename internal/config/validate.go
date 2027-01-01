@@ -495,4 +495,7 @@ func validateConnectors(c *ConnectorsConfig, ve *ValidationErrors) {
 	} else if d.MinCache > d.Cache {
 		ve.add("connectors.defaults.minCache (%s) must not exceed connectors.defaults.cache (%s)", d.MinCache, d.Cache)
 	}
+	if m := c.HTTP.MaxResponseBytes; m <= 0 || m > ConnectorMaxBytesCeiling {
+		ve.add("connectors.http.maxResponseBytes must be between 1 byte and %s, got %s", ConnectorMaxBytesCeiling, m)
+	}
 }

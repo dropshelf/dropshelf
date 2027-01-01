@@ -218,3 +218,23 @@ func TestArchiveLifecycleConfig(t *testing.T) {
 	require.ErrorContains(t, err, "retention.archiveMaxAge")
 	require.ErrorContains(t, err, "limits.maxArchivedBytesPerUser")
 }
+
+func TestConnectorsHTTPSettings(t *testing.T) {
+	const base = "server:\n  baseDomain: drop.example.com\n  publicBaseURL: https://drop.example.com\ndatabase: { url: \"postgres://dropshelf@localhost/dropshelf\" }\nstorage: { driver: fs }\nauth: { provider: none }\n"
+	c, err := Parse([]byte(base), noEnv)
+	require.NoError(t, err)
+	require.False(t, c.Connectors.HTTP.AllowHTTP, "https only unless the operator says otherwise")
+	require.True(t, c.Connectors.HTTP.AllowPrivate, "a file that does not name it lets an admin allow a host inside the network")
+	require.Equal(t, Bytes(8<<20), c.Connectors.HTTP.MaxResponseBytes)
+
+	c, err = Parse([]byte(base+"connectors: { http: { allowHTTP: true, allowPrivate: false, maxResponseBytes: 1MB } }\n"), noEnv)
+	require.NoError(t, err)
+	require.True(t, c.Connectors.HTTP.AllowHTTP)
+	require.False(t, c.Connectors.HTTP.AllowPrivate)
+	require.Equal(t, Bytes(1<<20), c.Connectors.HTTP.MaxResponseBytes)
+
+	_, err = Parse([]byte(base+"connectors: { http: { maxResponseBytes: 51MB } }\n"), noEnv)
+	require.ErrorContains(t, err, "connectors.http.maxResponseBytes must be between 1 byte and 50MB")
+	_, err = Parse([]byte(base+"connectors: { http: { maxResponseBytes: 0 } }\n"), noEnv)
+	require.ErrorContains(t, err, "connectors.http.maxResponseBytes must be between 1 byte and 50MB")
+}

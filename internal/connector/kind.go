@@ -126,6 +126,55 @@ func OwnAccessAllowed(q *store.DropQuery, src *store.ConnectorSource) bool {
 	return ok && own.OwnAccessAllowed(q, src)
 }
 
+// Canonicaliser is a kind that stores a source's config in one form of its own, so that what is
+// read back later is what was checked when it was saved.
+type Canonicaliser interface {
+	CanonicalConfig(cfg json.RawMessage) (json.RawMessage, error)
+}
+
+// CanonicalConfig is cfg as k stores it: cfg itself for a kind with no form of its own.
+func CanonicalConfig(k Kind, cfg json.RawMessage) (json.RawMessage, error) {
+	if c, ok := k.(Canonicaliser); ok {
+		return c.CanonicalConfig(cfg)
+	}
+	return cfg, nil
+}
+
+// Covering is a kind that can tell from the source as it stands now, with no call to the source,
+// whether the grant a query is bound to still admits it.
+type Covering interface {
+	StillCovers(q *store.DropQuery, src *store.ConnectorSource) bool
+}
+
+// StillCovers reports whether q's grant on src still admits it, where src's kind can tell at
+// once. A kind that cannot, because it has to read the source to know, answers through the
+// re-check that follows a grant's change, and is true here.
+func StillCovers(q *store.DropQuery, src *store.ConnectorSource) bool {
+	k, err := KindOf(src)
+	if err != nil {
+		return true
+	}
+	c, ok := k.(Covering)
+	return !ok || c.StillCovers(q, src)
+}
+
+// Waiting is a kind some of whose queries run for nobody while they wait for an admin, also not
+// for the drop's own editors on a preview address.
+type Waiting interface {
+	RunsWhileWaiting(q *store.DropQuery) bool
+}
+
+// RunsWhileWaiting reports whether q, waiting for an admin, may run for its drop's editors on a
+// preview address, as a waiting query does unless its kind says otherwise.
+func RunsWhileWaiting(q *store.DropQuery, src *store.ConnectorSource) bool {
+	k, err := KindOf(src)
+	if err != nil {
+		return true
+	}
+	w, ok := k.(Waiting)
+	return !ok || w.RunsWhileWaiting(q)
+}
+
 // NoSignIn is a kind some of whose sources ask nobody to sign in.
 type NoSignIn interface {
 	// NoSignIn is whether src asks nobody to sign in: its queries run with no credential and are
@@ -141,4 +190,63 @@ func SourceNeedsNoSignIn(src *store.ConnectorSource) bool {
 	}
 	n, ok := k.(NoSignIn)
 	return ok && n.NoSignIn(src)
+}
+
+// SecretRule is a kind whose sources differ in the credential they need.
+type SecretRule interface {
+	// SecretFor says what a source with config cfg needs; stored is the config it carries now,
+	// nil for a new one.
+	SecretFor(cfg, stored json.RawMessage) SecretNeed
+}
+
+// SecretNeed is what a source needs of its credential at one save. Typed is a credential that has
+// to be typed with this save, because there is none to keep or the one there was given for another
+// place. None is a source that takes no credential, whose stored one is cleared. NoRef refuses a
+// reference to the environment: the credential is typed and sealed.
+type SecretNeed struct{ Typed, None, NoRef bool }
+
+// Tester is a kind whose sources are tried by asking them something, with no catalog to read.
+type Tester interface {
+	// Test asks the source once, with secret as its credential, and answers the status it gave
+	// and how long it took. An API that answered at all is a status, not an error.
+	Test(ctx context.Context, src *store.ConnectorSource, secret []byte) (status int, took time.Duration, err error)
+}
+
+// Tried is a kind whose sources run a query no drop declares, for a member trying one before they
+// declare it.
+type Tried interface {
+	// Try checks one such query for in.Who as a publish would, and returns its row. held is
+	// whether every grant of theirs that covers it carries a policy that holds new queries.
+	Try(ctx context.Context, in CheckInput) (q store.DropQuery, held bool, err error)
+}
+
+// About is what a source says of itself to the members who may use it: where it is, and what the
+// admin wrote for whoever writes queries on it.
+type About struct {
+	Address string `json:"address,omitempty"`
+	Note    string `json:"note,omitempty"`
+	Docs    string `json:"docs,omitempty"`
+}
+
+// Introduced is a kind whose sources say something of themselves to the members who may use them.
+type Introduced interface {
+	About(src *store.ConnectorSource) About
+}
+
+// AboutSource is what src says of itself, empty for a kind whose sources say nothing.
+func AboutSource(src *store.ConnectorSource) About {
+	k, err := KindOf(src)
+	if err != nil {
+		return About{}
+	}
+	if i, ok := k.(Introduced); ok {
+		return i.About(src)
+	}
+	return About{}
+}
+
+// Eventful is a kind that adds details of its own to the event line of a source saved or removed:
+// where the source calls and how it signs in, never a credential.
+type Eventful interface {
+	EventDetails(src *store.ConnectorSource) map[string]any
 }

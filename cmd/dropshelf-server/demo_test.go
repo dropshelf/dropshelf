@@ -129,7 +129,7 @@ func TestDemoInstallDeploysEveryDropAsTheDisabledSystemUser(t *testing.T) {
 	require.Equal(t, 0, code, errs)
 	require.Len(t, rep.Drops, len(demos.All))
 	for _, d := range demos.All {
-		if d.NeedsConnectors || d.NeedsTracker {
+		if d.NeedsConnectors || d.NeedsTracker || d.NeedsAPI {
 			continue
 		}
 		s := rep.line(t, d.Slug)
@@ -149,7 +149,7 @@ func TestDemoInstallDeploysEveryDropAsTheDisabledSystemUser(t *testing.T) {
 	require.False(t, u.IsAdmin)
 	require.NotNil(t, u.DisabledAt, "disabled from birth: nothing can ever act as it")
 	for _, d := range demos.All {
-		if d.NeedsConnectors || d.NeedsTracker {
+		if d.NeedsConnectors || d.NeedsTracker || d.NeedsAPI {
 			continue
 		}
 		drop, err := st.Drops().GetBySlug(ctx, d.Slug)
@@ -232,7 +232,7 @@ func TestDemoInstallIsOnceUnlessAskedAgain(t *testing.T) {
 	require.Len(t, rep.Drops, len(demos.All))
 	require.Equal(t, "installed", rep.line(t, "demo-welcome").Status)
 	for _, d := range demos.All {
-		if d.NeedsConnectors || d.NeedsTracker || d.Slug == "demo-welcome" {
+		if d.NeedsConnectors || d.NeedsTracker || d.NeedsAPI || d.Slug == "demo-welcome" {
 			continue
 		}
 		l := rep.line(t, d.Slug)
@@ -301,7 +301,7 @@ func TestDemoInstallSkipsTheDatabaseDemoWhenTheSwitchIsOff(t *testing.T) {
 	require.Len(t, rep.Drops, len(demos.All))
 	require.Equal(t, "installed", rep.line(t, "demo-welcome").Status)
 	for _, d := range demos.All {
-		if d.NeedsConnectors || d.NeedsTracker {
+		if d.NeedsConnectors || d.NeedsTracker || d.NeedsAPI {
 			continue
 		}
 		l := rep.line(t, d.Slug)
@@ -360,7 +360,7 @@ func TestDemoInstallReportsAFailedDeployAndExitsOne(t *testing.T) {
 	require.Len(t, rep.Drops, len(demos.All), "the later demos are tried after the first fails")
 	requireSalesSkipped(t, rep, "connectors not enabled")
 	for _, d := range demos.All {
-		if d.NeedsConnectors || d.NeedsTracker {
+		if d.NeedsConnectors || d.NeedsTracker || d.NeedsAPI {
 			continue
 		}
 		s := rep.line(t, d.Slug)
@@ -408,7 +408,7 @@ func TestAFailedFirstInstallDoesNotMarkTheDemosInstalled(t *testing.T) {
 	require.Nil(t, rep.InstalledAt, "not reported as installed before")
 	require.Len(t, rep.Drops, len(demos.All))
 	for _, d := range demos.All {
-		if d.NeedsConnectors || d.NeedsTracker {
+		if d.NeedsConnectors || d.NeedsTracker || d.NeedsAPI {
 			continue
 		}
 		s := rep.line(t, d.Slug)

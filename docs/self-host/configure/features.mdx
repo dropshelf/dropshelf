@@ -91,8 +91,8 @@ positive while assets are on.
 
 ## Connectors
 
-Connectors let a drop read company data. An admin connects a source, a Postgres database or a
-Snowflake account, and says who may use it. A drop's queries then run against the source through
+Connectors let a drop read company data. An admin connects a source, such as a Postgres database
+or a Snowflake account, and says who may use it. A drop's queries then run against the source through
 dropshelf. Nothing a query returns is stored, and answers are cached in each replica's memory.
 
 ### Turn connectors on
@@ -281,6 +281,74 @@ connectors:
 
 Members' tokens are sent to an `http://` address unencrypted, so leave this off for any server
 reached over a network you do not control.
+
+### Connect an HTTP API
+
+A source can also be a JSON API, such as an issue tracker's. It holds at most one credential, which
+dropshelf seals and sends with every call, and grants say which paths each person may call.
+
+To add one:
+
+1. Open **Admin > Connectors**, select **Add source**, then **HTTP API**.
+2. Enter a name and the API's base address, which must begin with `https://`. Every call's path is
+   added to it.
+3. Under **Sign-in**, choose how the API takes its credential: none, a bearer token, basic sign-in
+   with a user and a password, or a header you name. Enter the credential.
+4. Select **Test**. dropshelf sends one `GET` to the base address, or to the **Check path** you
+   enter, and shows the status the API answered with. When no answer comes, the message says why
+   where dropshelf can tell: the name was not found, the certificate is not trusted, or the
+   address is one this server may not call.
+5. Select **Add source**. The source's page opens on its **Grants** tab.
+6. Select **Add grant** and say who may use the source: one person, by email address, or
+   **Everyone**. Each grant covers **Every GET path**, or the methods and paths you list.
+
+Until a source has a grant, only admins can use it, and only with `GET`. A `POST` needs a grant
+that lists its path, for an admin too.
+
+A path in a grant is a pattern. `*` stands for one part of a path, so `/projects/*/issues` covers
+the issues of every project. `**` at the end stands for everything below, and the path before it is
+covered too. A grant matches the method and
+the path of a call, and looks at nothing else. Hold these two limits in mind:
+
+- A grant does not see a call's query string or body. Someone who may call `/issues` may ask it
+  for any issue the credential can read, so give the source a credential that reads no more than
+  your members may see.
+- A `POST` path hands the grantee the whole endpoint, whatever a body makes it do. Grant a `POST`
+  only for an endpoint that reads, such as a search.
+
+The credential is never shown again. When you change where it would be sent, such as the host of
+the base address or the way the source signs in, dropshelf asks you to enter it again. A credential
+with a space before or after it is refused, so paste it without one.
+
+A base address that dropshelf may never call, such as a loopback or a link-local address, is
+refused when you save the source.
+
+These keys set what an admin may connect:
+
+| Key | Type | Default | Description |
+| --- | --- | --- | --- |
+| `connectors.http.allowHTTP` | boolean | `false` | Whether a base address may begin with `http://`, which sends the credential without TLS. |
+| `connectors.http.allowPrivate` | boolean | `true` | Whether a source may be marked **On our private network**. |
+| `connectors.http.maxResponseBytes` | size | `8MB` | The most dropshelf reads of one answer, before a query narrows it. |
+
+dropshelf checks the address of every direct call when it connects, so a name that changes what it
+points to cannot lead a call to a refused address. Which addresses a call may reach depends on the
+source:
+
+| Address | A source on the internet | A source marked On our private network |
+| --- | --- | --- |
+| Loopback, link-local, multicast, unspecified and cloud metadata addresses | Refused | Refused |
+| Private ranges, such as `10.0.0.0/8` and `192.168.0.0/16` | Refused | Allowed while `connectors.http.allowPrivate` is `true` |
+| Every other address | Allowed | Allowed |
+
+dropshelf follows no redirect, so an API cannot pass a call on to another address either.
+
+Where the server sends its requests through a proxy, a call to a source on the private network goes
+direct. For every other call, dropshelf looks the name up and checks its addresses first, and the
+proxy then decides where the call ends. The server must be able to resolve the API's name itself.
+
+Let the pods reach each API you connect. Where network policies or firewalls apply, allow egress to
+them.
 
 ### Listed queries
 

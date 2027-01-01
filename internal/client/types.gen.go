@@ -140,6 +140,25 @@ type BrowserLinkCreate struct {
 	Version *int `json:"version,omitempty"`
 }
 
+type CallRequest struct {
+	// The JSON body of a POST.
+	Body json.RawMessage `json:"body,omitempty"`
+	// The body once more, as indented JSON text with every number as written.
+	BodyText *string `json:"bodyText,omitempty"`
+	// The keys kept of the answer, or of each item of a list.
+	Fields []string `json:"fields,omitempty"`
+	// One of: GET, POST.
+	Method string `json:"method"`
+	// The path added to the source's base address. A {{name}} segment is filled from a parameter.
+	Path string `json:"path"`
+	// A dotted path into the answer; the rest is dropped.
+	Pick *string `json:"pick,omitempty"`
+	// The query string, as names and values.
+	Query json.RawMessage `json:"query,omitempty"`
+	// The query once more, as indented JSON text with every number as written. A browser rounds a number wider than 2^53.
+	QueryText *string `json:"queryText,omitempty"`
+}
+
 type CatalogRelation struct {
 	Columns []CatalogRelationColumns `json:"columns"`
 	// Snowflake only.
@@ -299,21 +318,21 @@ type ConnectorSource struct {
 	Connections *int `json:"connections,omitempty"`
 	// When it was connected.
 	CreatedAt time.Time `json:"createdAt"`
-	// postgres, snowflake, mcp or documents.
+	// postgres, snowflake, mcp, http or documents.
 	Driver string        `json:"driver"`
 	Grants []SourceGrant `json:"grants"`
 	// Send it back with grants, so a save over another admin's is refused.
 	GrantsVersion int64 `json:"grantsVersion"`
 	// The source id.
 	ID string `json:"id"`
-	// sql for a database, mcp for an MCP server, documents for the built-in source.
+	// sql for a database, mcp for an MCP server, http for an API, documents for the built-in source.
 	Kind          string `json:"kind"`
 	MaxBytes      int64  `json:"maxBytes"`
 	MaxConcurrent int    `json:"maxConcurrent"`
 	MaxRows       int    `json:"maxRows"`
 	// The name queries files use.
 	Name string `json:"name"`
-	// set, or env:NAME when the credential is read from the server's environment. Empty for an MCP server with no client secret.
+	// set, or env:NAME when the credential is read from the server's environment. Empty for an MCP server with no client secret, and for an API that asks for no sign-in.
 	Secret string `json:"secret"`
 	// A duration such as 30s.
 	Timeout string `json:"timeout"`
@@ -327,9 +346,10 @@ type ConnectorSourceInput struct {
 	// A duration.
 	CacheDefault *string `json:"cacheDefault,omitempty"`
 	// A duration.
-	CacheMin *string         `json:"cacheMin,omitempty"`
-	Config   json.RawMessage `json:"config,omitempty"`
-	// postgres or snowflake.
+	CacheMin *string `json:"cacheMin,omitempty"`
+	// The driver's fields. For http: baseUrl, auth (none, bearer, basic or header), user for basic, header for header, headers, private, rootCert, checkPath, note and docs.
+	Config json.RawMessage `json:"config,omitempty"`
+	// postgres, snowflake, mcp or http.
 	Driver *string       `json:"driver,omitempty"`
 	Grants []SourceGrant `json:"grants,omitempty"`
 	// The grantsVersion the grants were read at.
@@ -339,7 +359,7 @@ type ConnectorSourceInput struct {
 	MaxRows       *int   `json:"maxRows,omitempty"`
 	// Lower-case letters, digits, _ and -.
 	Name *string `json:"name,omitempty"`
-	// The credential, or ${DROPSHELF_CONNECTOR_NAME}.
+	// The credential, or ${DROPSHELF_CONNECTOR_NAME}. An API's credential is typed: it takes no reference. Changing where an API's credential is sent, or a source's driver, needs the credential typed again.
 	Secret *string `json:"secret,omitempty"`
 	// A duration.
 	Timeout *string `json:"timeout,omitempty"`
@@ -348,13 +368,17 @@ type ConnectorSourceInput struct {
 type ConnectorTest struct {
 	// How many of them the grants together admit directly.
 	Covered *int `json:"covered,omitempty"`
-	// The database's words when ok is false.
+	// The source's words when ok is false.
 	Error string `json:"error"`
 	Ok    bool   `json:"ok"`
 	// Tables and views the role can read.
 	Relations *int `json:"relations,omitempty"`
 	// The role can read more than the grants admit, and no grant is everything; the role is the hard limit.
 	RoleWider *bool `json:"roleWider,omitempty"`
+	// For an API: the status it answered the check with.
+	Status *int `json:"status,omitempty"`
+	// For an API: how long the answer took, in milliseconds.
+	TookMs *int `json:"tookMs,omitempty"`
 	// For an MCP server: every tool it offers, read with your own connection. The counts below are for a database.
 	Tools []SourceTool `json:"tools,omitempty"`
 }
@@ -547,8 +571,10 @@ type DropQuery struct {
 	Listing *QueryListing `json:"listing,omitempty"`
 	Name    string        `json:"name"`
 	Reason  string        `json:"reason"`
-	Runs7d  QueryStats    `json:"runs7d"`
-	Source  string        `json:"source"`
+	// For a query on an API: the request it sends.
+	Request *CallRequest `json:"request,omitempty"`
+	Runs7d  QueryStats   `json:"runs7d"`
+	Source  string       `json:"source"`
 	// One of: approved, pending, denied, blocked.
 	State string `json:"state"`
 	// For a query that calls an MCP server: the tool it calls.
@@ -744,6 +770,8 @@ type InstancePlatformAssets struct {
 type InstancePlatformConnectors struct {
 	// Whether a drop may read company data through connector sources: a deploy may carry _dropshelf/queries.yaml and drop hosts serve /_dropshelf/connect. Off means the queries file is refused and the routes answer 404.
 	Enabled bool `json:"enabled"`
+	// The instance's rules for sources that are APIs. Left out with connectors off.
+	HTTP *InstancePlatformConnectorsHTTP `json:"http,omitempty"`
 	// Whether a query that a drop lists can be found and asked by members' agents. Left out when they cannot, which is always so with connectors off.
 	ListedQueries *bool `json:"listedQueries,omitempty"`
 }
@@ -753,6 +781,14 @@ type InstancePlatformDB struct {
 	Enabled bool `json:"enabled"`
 	// Present when enabled is true.
 	Limits *PlatformDBLimits `json:"limits,omitempty"`
+}
+
+// InstancePlatformConnectorsHTTP: The instance's rules for sources that are APIs. Left out with connectors off.
+type InstancePlatformConnectorsHTTP struct {
+	// Whether an API source's base address may be http://, with no TLS.
+	AllowHTTP *bool `json:"allowHttp,omitempty"`
+	// Whether an API source may be marked as on the private network.
+	AllowPrivate *bool `json:"allowPrivate,omitempty"`
 }
 
 type ListedQuery struct {
@@ -767,7 +803,7 @@ type ListedQuery struct {
 	Drop        ListedQueryDrop `json:"drop"`
 	// The parameters an ask may pass. One with a default may be left out.
 	Inputs []ListedQueryInput `json:"inputs"`
-	// sql for a statement on a database, mcp for a call on an MCP server, documents for a read of the drop's own documents. One of: sql, mcp, documents.
+	// sql for a statement on a database, mcp for a call on an MCP server, documents for a read of the drop's own documents, http for a call on an API. One of: sql, mcp, documents, http.
 	Kind string `json:"kind"`
 	// The query's name within its drop.
 	Query string `json:"query"`
@@ -874,21 +910,27 @@ type MemberSource struct {
 	Allow *string `json:"allow,omitempty"`
 	// For an MCP server: how members sign in. none is a server that asks nobody to sign in, with nothing to connect to. One of: oauth, token, none.
 	Auth *string `json:"auth,omitempty"`
+	// For an API: the address every call's path is added to.
+	BaseURL *string `json:"baseUrl,omitempty"`
 	// How long an answer is cached when the query names no cache, such as 15m.
 	CacheDefault string `json:"cacheDefault"`
 	// The shortest cache a query may ask for; a deploy refuses a shorter one.
 	CacheMin string `json:"cacheMin"`
 	// For an MCP server: whether you are connected to it, or true when it asks nobody to sign in. A query that calls its tools runs with your own connection.
-	Connected *bool  `json:"connected,omitempty"`
-	Driver    string `json:"driver"`
+	Connected *bool `json:"connected,omitempty"`
+	// For an API: a link to its documentation.
+	Docs   *string `json:"docs,omitempty"`
+	Driver string  `json:"driver"`
 	// The grants that name you, with the rules a query of yours runs under; empty for an admin no grant names.
 	Grants []SourceGrant `json:"grants"`
-	// sql for a database, mcp for an MCP server.
+	// sql for a database, mcp for an MCP server, http for an API.
 	Kind string `json:"kind"`
 	// The most rows an answer may have; a query answering more is refused, never cut.
 	MaxRows int    `json:"maxRows"`
 	Name    string `json:"name"`
-	Scope   Scope  `json:"scope"`
+	// For an API: what the admin wrote for whoever writes its calls.
+	Note  *string `json:"note,omitempty"`
+	Scope Scope   `json:"scope"`
 	// For an MCP server whose allow is listed: the tools a query may call.
 	Tools []string `json:"tools,omitempty"`
 }
@@ -1089,7 +1131,7 @@ type QueryAnswer struct {
 	Columns []QueryAnswerColumns `json:"columns,omitempty"`
 	// When it was read.
 	FetchedAt time.Time `json:"fetchedAt"`
-	// For a tool call: what the tool returned. A statement answers columns and rows.
+	// For a tool call: what the tool returned. For a call on an API: its answer, after pick and fields. A statement answers columns and rows.
 	Result json.RawMessage     `json:"result,omitempty"`
 	Rows   [][]json.RawMessage `json:"rows,omitempty"`
 }
@@ -1120,8 +1162,10 @@ type QueryApproval struct {
 	// What a blocked query goes back to.
 	PriorState *string `json:"priorState,omitempty"`
 	// An admin's reason, or why it was blocked.
-	Reason string              `json:"reason"`
-	Source QueryApprovalSource `json:"source"`
+	Reason string `json:"reason"`
+	// For a query on an API: the request it sends.
+	Request *CallRequest        `json:"request,omitempty"`
+	Source  QueryApprovalSource `json:"source"`
 	// The newest version's SQL; empty for a query that calls an MCP server or reads the drop's own documents.
 	SQL string `json:"sql"`
 	// One of: approved, pending, denied, blocked.
@@ -1196,11 +1240,16 @@ type Scope struct {
 	Scope []ScopeEntry `json:"scope,omitempty"`
 }
 
+// ScopeEntry: One thing a grant admits: a schema or a table on a database, or a method and a path pattern on an API.
 type ScopeEntry struct {
 	// Snowflake only.
 	Database *string `json:"database,omitempty"`
-	// A schema; alone, everything in it.
-	Schema string `json:"schema"`
+	// On an API: the method a call may use. One of: GET, POST.
+	Method *string `json:"method,omitempty"`
+	// On an API: the paths a call may name, as a pattern. * stands for one segment, and ** at the end for everything below.
+	Path *string `json:"path,omitempty"`
+	// On a database: a schema; alone, everything in it.
+	Schema *string `json:"schema,omitempty"`
 	// One table or view in the schema.
 	Table *string `json:"table,omitempty"`
 }

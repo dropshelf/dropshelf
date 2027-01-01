@@ -84,6 +84,9 @@ func TestSQLValidateScope(t *testing.T) {
 
 	err = g.ValidateScope(store.SourceGrant{Kind: "email", Value: "a@example.com", Scope: []store.ScopeEntry{{Table: "orders"}}})
 	require.EqualError(t, err, "Every scope entry names a schema.")
+
+	err = g.ValidateScope(store.SourceGrant{Kind: "email", Value: "a@example.com", Scope: []store.ScopeEntry{{Schema: "sales", Method: "POST", Path: "/y"}}})
+	require.EqualError(t, err, "A database's grant names schemas and tables, not methods and paths.")
 }
 
 func TestSQLRecheckWithCatalog(t *testing.T) {

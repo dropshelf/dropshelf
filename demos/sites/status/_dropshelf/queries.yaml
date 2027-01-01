@@ -1,0 +1,25 @@
+# The demo's calls, read by the page through dropshelf.connect('demo-api'). The source is a JSON
+# API, Bayview's service status, behind a token the admin who installed the demos sealed on the
+# source. The calls run with that token under a grant for everyone on these two paths, so every
+# visitor sees the same answers and nobody signs in.
+#
+# Both are listed: a member's agent finds them with find_queries and gets the page's answers with
+# ask_query. A listed call is a GET.
+queries:
+  # Every service with its state. fields keeps what the page shows and drops the rest on the server.
+  services:
+    source: demo-api
+    path: /v1/services
+    fields: [id, name, state, uptime, latency_ms, region]
+    listed: true
+    description: The state, uptime and latency of each Bayview service in the demo status API.
+    note: state is operational, degraded or down. uptime is a percentage over 30 days. This is demo data.
+  # One service's incidents. The service is one part of the path, which the visitor picks from a list.
+  incidents:
+    source: demo-api
+    path: /v1/services/{{service}}/incidents
+    params:
+      service: { type: enum, values: [pairing, playback, search, sign-in, payments, catalogue], default: pairing }
+    listed: true
+    description: The incidents of one Bayview service in the demo status API, newest first.
+    note: minutes is how long the incident has lasted or lasted. This is demo data.

@@ -340,7 +340,7 @@
     },
     {
       "name": "describe_source",
-      "description": "What a source holds, so the query you write names real things. For a database: the tables and views your grants admit, with their columns and types; a table you may read only through a view is not listed, so read it through the view. For an MCP server: the tools a query may call, each with its description and the schema of its arguments, read with your own connection; if you are not connected the error says where to connect. No rows; run_query reads some.",
+      "description": "What a source holds, so the query you write names real things. For a database: the tables and views your grants admit, with their columns and types; a table you may read only through a view is not listed, so read it through the view. For an MCP server: the tools a query may call, each with its description and the schema of its arguments, read with your own connection; if you are not connected the error says where to connect. For an API: its base address, the admin's note, a link to its documentation, and the methods and paths your grants admit; read the documentation for what each path answers. No rows; run_query reads some.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
@@ -511,11 +511,12 @@
                   "type": "array"
                 },
                 "kind": {
-                  "description": "sql for a statement on a database, mcp for a call on an MCP server, documents for a read of the drop's own documents.",
+                  "description": "sql for a statement on a database, mcp for a call on an MCP server, documents for a read of the drop's own documents, http for a call on an API.",
                   "enum": [
                     "sql",
                     "mcp",
-                    "documents"
+                    "documents",
+                    "http"
                   ],
                   "type": "string"
                 },
@@ -1190,6 +1191,53 @@
                 },
                 "reason": {
                   "type": "string"
+                },
+                "request": {
+                  "properties": {
+                    "body": {
+                      "description": "The JSON body of a POST.",
+                      "type": "object"
+                    },
+                    "bodyText": {
+                      "description": "The body once more, as indented JSON text with every number as written.",
+                      "type": "string"
+                    },
+                    "fields": {
+                      "description": "The keys kept of the answer, or of each item of a list.",
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "method": {
+                      "enum": [
+                        "GET",
+                        "POST"
+                      ],
+                      "type": "string"
+                    },
+                    "path": {
+                      "description": "The path added to the source's base address. A {{name}} segment is filled from a parameter.",
+                      "type": "string"
+                    },
+                    "pick": {
+                      "description": "A dotted path into the answer; the rest is dropped.",
+                      "type": "string"
+                    },
+                    "query": {
+                      "description": "The query string, as names and values.",
+                      "type": "object"
+                    },
+                    "queryText": {
+                      "description": "The query once more, as indented JSON text with every number as written. A browser rounds a number wider than 2^53.",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "method",
+                    "path"
+                  ],
+                  "type": "object"
                 },
                 "runs7d": {
                   "properties": {
@@ -2234,7 +2282,7 @@
     },
     {
       "name": "list_sources",
-      "description": "The company data sources you may read from a drop. A database (kind sql) comes with its driver (the SQL dialect), your scope on it (everything, or the schemas and tables your grants name), and the grants that name you with their rules: policy (open serves a drop's queries at once) and visibility (restricted: only restricted or private drops may run queries under that grant). An MCP server (kind mcp) comes with which tools a query may call (allow readonly: every tool that says it only reads; allow listed: the ones in tools; allow all: every tool, including one that writes) and whether you are connected (auth none needs no connection): its queries run with a member's own connection, so the server decides what each member sees. Call describe_source for a source's tables or tools.",
+      "description": "The company data sources you may read from a drop. A database (kind sql) comes with its driver (the SQL dialect), your scope on it (everything, or the schemas and tables your grants name), and the grants that name you with their rules: policy (open serves a drop's queries at once) and visibility (restricted: only restricted or private drops may run queries under that grant). An MCP server (kind mcp) comes with which tools a query may call (allow readonly: every tool that says it only reads; allow listed: the ones in tools; allow all: every tool, including one that writes) and whether you are connected (auth none needs no connection): its queries run with a member's own connection, so the server decides what each member sees. An API (kind http) comes with its base address, the admin's note, a link to its documentation, and your scope on it: the methods and path patterns your grants name (* is one path segment, ** at the end is everything below); its calls run with the source's own credential. Call describe_source for a source's tables, tools or paths.",
       "inputSchema": {
         "additionalProperties": false,
         "type": "object"
@@ -2262,6 +2310,10 @@
                   ],
                   "type": "string"
                 },
+                "baseUrl": {
+                  "description": "For an API: the address every call's path is added to.",
+                  "type": "string"
+                },
                 "cacheDefault": {
                   "description": "How long an answer is cached when the query names no cache, such as 15m.",
                   "type": "string"
@@ -2273,6 +2325,10 @@
                 "connected": {
                   "description": "For an MCP server: whether you are connected to it, or true when it asks nobody to sign in. A query that calls its tools runs with your own connection.",
                   "type": "boolean"
+                },
+                "docs": {
+                  "description": "For an API: a link to its documentation.",
+                  "type": "string"
                 },
                 "driver": {
                   "type": "string"
@@ -2303,13 +2359,26 @@
                       },
                       "scope": {
                         "items": {
+                          "description": "One thing a grant admits: a schema or a table on a database, or a method and a path pattern on an API.",
                           "properties": {
                             "database": {
                               "description": "Snowflake only.",
                               "type": "string"
                             },
+                            "method": {
+                              "description": "On an API: the method a call may use.",
+                              "enum": [
+                                "GET",
+                                "POST"
+                              ],
+                              "type": "string"
+                            },
+                            "path": {
+                              "description": "On an API: the paths a call may name, as a pattern. * stands for one segment, and ** at the end for everything below.",
+                              "type": "string"
+                            },
                             "schema": {
-                              "description": "A schema; alone, everything in it.",
+                              "description": "On a database: a schema; alone, everything in it.",
                               "type": "string"
                             },
                             "table": {
@@ -2317,9 +2386,6 @@
                               "type": "string"
                             }
                           },
-                          "required": [
-                            "schema"
-                          ],
                           "type": "object"
                         },
                         "type": "array"
@@ -2347,7 +2413,7 @@
                   "type": "array"
                 },
                 "kind": {
-                  "description": "sql for a database, mcp for an MCP server.",
+                  "description": "sql for a database, mcp for an MCP server, http for an API.",
                   "type": "string"
                 },
                 "maxRows": {
@@ -2357,6 +2423,10 @@
                 "name": {
                   "type": "string"
                 },
+                "note": {
+                  "description": "For an API: what the admin wrote for whoever writes its calls.",
+                  "type": "string"
+                },
                 "scope": {
                   "properties": {
                     "all": {
@@ -2364,13 +2434,26 @@
                     },
                     "scope": {
                       "items": {
+                        "description": "One thing a grant admits: a schema or a table on a database, or a method and a path pattern on an API.",
                         "properties": {
                           "database": {
                             "description": "Snowflake only.",
                             "type": "string"
                           },
+                          "method": {
+                            "description": "On an API: the method a call may use.",
+                            "enum": [
+                              "GET",
+                              "POST"
+                            ],
+                            "type": "string"
+                          },
+                          "path": {
+                            "description": "On an API: the paths a call may name, as a pattern. * stands for one segment, and ** at the end for everything below.",
+                            "type": "string"
+                          },
                           "schema": {
-                            "description": "A schema; alone, everything in it.",
+                            "description": "On a database: a schema; alone, everything in it.",
                             "type": "string"
                           },
                           "table": {
@@ -2378,9 +2461,6 @@
                             "type": "string"
                           }
                         },
-                        "required": [
-                          "schema"
-                        ],
                         "type": "object"
                       },
                       "type": "array"
@@ -3643,7 +3723,7 @@
     },
     {
       "name": "run_query",
-      "description": "Try a query before putting it in a drop's _dropshelf/queries.yaml. On a database: one SELECT, checked as a deploy checks a drop's queries (your scope, a view's tables only through the view, read only, no denied functions), never cached, at most 100 rows; viewer parameters (:viewer_email and the like) are your own. On an MCP server: one tool the source allows, with its args, called once with your own connection; the answer's result is what the tool returned, and a source that allows all tools may run one that writes.",
+      "description": "Try a query before putting it in a drop's _dropshelf/queries.yaml. On a database: one SELECT, checked as a deploy checks a drop's queries (your scope, a view's tables only through the view, read only, no denied functions), never cached, at most 100 rows; viewer parameters (:viewer_email and the like) are your own. On an MCP server: one tool the source allows, with its args, called once with your own connection; the answer's result is what the tool returned, and a source that allows all tools may run one that writes. On an API: one call, a path with an optional method, query, body, pick and fields, sent once with the source's credential and never cached; a GET runs on any path your grants cover, a POST only where a grant of yours covers it and serves new queries at once; the answer's result is what the API returned after pick and fields, and a failure's detail ends with what the API said. Write an id wider than 2^53 as a string, or in the path: a number that wide is rounded on the way here.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
@@ -3652,11 +3732,38 @@
             "description": "the tool's arguments, as its input schema in describe_source names them",
             "type": "object"
           },
+          "body": {
+            "description": "for an API: the JSON body of a POST, as an object",
+            "type": "object"
+          },
+          "fields": {
+            "description": "for an API: the keys to keep of the answer, or of each item of a list",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "method": {
+            "description": "for an API: GET (the default) or POST",
+            "type": "string"
+          },
           "params": {
             "additionalProperties": {
               "type": "string"
             },
-            "description": "values for the :name placeholders, as strings",
+            "description": "for sql: values for the :name placeholders, as strings",
+            "type": "object"
+          },
+          "path": {
+            "description": "for an API: the call's path, added to the source's base address, such as /repos/acme/site/issues",
+            "type": "string"
+          },
+          "pick": {
+            "description": "for an API: a dotted path into the answer, such as data.items; the rest is dropped",
+            "type": "string"
+          },
+          "query": {
+            "description": "for an API: the call's query string, as an object of names and values; a list repeats the name",
             "type": "object"
           },
           "source": {
@@ -3723,7 +3830,7 @@
                 "type": "array"
               }
             ],
-            "description": "for a tool call on an MCP server: what the tool returned"
+            "description": "for a tool call on an MCP server: what the tool returned; for a call on an API: its answer, after pick and fields"
           },
           "rows": {
             "items": {

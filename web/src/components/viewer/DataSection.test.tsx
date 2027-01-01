@@ -325,3 +325,36 @@ test('a source of a kind this version does not know is not called a database', a
   await vi.waitFor(() => expect(vault).toHaveTextContent('vaultfuture'))
   expect(vault).not.toHaveTextContent('Database')
 })
+
+test('a call on an API is under its source, named an HTTP API, with its method and path and the grant it runs under', async () => {
+  const file = `queries:
+  open_issues:
+    source: github
+    path: /repos/acme/site/issues
+    query: { state: open }
+`
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+    const url = String(input).replace(/^https?:\/\/[^/]+/, '')
+    if (url === '/api/v1/drops/sales-dashboard/queries') return new Response(JSON.stringify({ queries: [
+      q({ name: 'open_issues', source: 'github', boundTo: [{ kind: 'everyone' }], request: { method: 'GET', path: '/repos/acme/site/issues', query: { state: 'open' } } as never, listing: { name: 'open_issues', description: 'The open issues.', note: '' } as never }),
+    ] }))
+    if (url === '/api/v1/connectors') return new Response(JSON.stringify({ sources: [{ name: 'github', kind: 'http', driver: 'http', baseUrl: 'https://api.github.com', scope: { all: true }, grants: [] }] }))
+    if (url === '/api/v1/drops/sales-dashboard/deploys/D1/files/_dropshelf/queries.yaml') return new Response(file)
+    return new Response('{}', { status: 404 })
+  }))
+  renderApp(<DataSection drop={drop('sales-dashboard')} instance={on} />)
+  await userEvent.click(await screen.findByRole('button', { name: /Connected sources/ }))
+  const github = await screen.findByRole('region', { name: 'github' })
+  await vi.waitFor(() => expect(github).toHaveTextContent('githubHTTP API'))
+  expect(github).not.toHaveTextContent('Database')
+  expect(github).not.toHaveTextContent('MCP server')
+  const chip = within(github).getByRole('button', { name: /open_issues/ })
+  expect(chip).toHaveAttribute('title', expect.stringContaining('calls GET /repos/acme/site/issues · runs under Everyone'))
+
+  // Listed for agents, it is gathered under its source by the same kind's word, and its entry says the call.
+  await userEvent.click(screen.getByRole('button', { name: /Ask your drop/ }))
+  const ask = await within(document.getElementById('data-listed')!).findByRole('region', { name: 'github' })
+  await vi.waitFor(() => expect(ask).toHaveTextContent(/^githubHTTP API/))
+  await userEvent.click(within(ask).getByRole('button', { name: /open_issues/ }))
+  expect(within(ask).getByText('GET /repos/acme/site/issues')).toBeInTheDocument()
+})

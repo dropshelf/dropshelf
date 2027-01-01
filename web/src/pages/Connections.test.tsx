@@ -269,3 +269,95 @@ test('a source of a kind this version does not know is left out', async () => {
   expect(screen.queryByText('vault')).not.toBeInTheDocument()
   expect(screen.queryByText('As an admin')).not.toBeInTheDocument()
 })
+
+// An API behind the company's credential: granted as a database is, and it asks the member for nothing.
+const github: MemberSource = {
+  name: 'github',
+  kind: 'http',
+  driver: 'http',
+  baseUrl: 'https://api.github.com',
+  note: 'Issues and pull requests.',
+  docs: 'https://docs.github.com/rest',
+  scope: { all: false, scope: [{ method: 'GET', path: '/repos/acme/*/issues' }, { method: 'POST', path: '/search' }] },
+  grants: [{ kind: 'email', value: 'me@example.com', all: false, scope: [{ method: 'GET', path: '/repos/acme/*/issues' }, { method: 'POST', path: '/search' }], policy: 'open', visibility: 'any' }],
+  ...limits,
+}
+
+test('an API is listed with its address and the paths its grant admits, and asks for nothing', async () => {
+  others = [warehouse, status, github]
+  renderApp(<Connections />)
+  const row = await screen.findByRole('row', { name: 'github' })
+  expect(row).toHaveTextContent('https://api.github.com')
+  expect(row).toHaveTextContent('Granted by an admin')
+  expect(row).toHaveTextContent('2 paths · Open')
+  expect(within(row).getAllByText('Ready')[0]).toHaveAttribute('data-state', 'ready')
+  expect(within(row).getAllByRole('button').map((b) => b.textContent)).toEqual(['github'])
+})
+
+test('an API opens how drops call it, what you may call, and what the admin wrote', async () => {
+  others = [warehouse, github]
+  renderApp(<Connections />)
+  await userEvent.click(await screen.findByRole('button', { name: 'github' }))
+  const dialog = await screen.findByRole('dialog', { name: 'github' })
+  expect(within(dialog).getByText('Your drops call it the way an admin set it up. Nobody who opens a drop signs in to it.')).toBeInTheDocument()
+  expect(within(dialog).getByText('How your drops call it')).toBeInTheDocument()
+  const paths = within(dialog).getByRole('list', { name: 'What you may call' })
+  expect(within(paths).getAllByRole('listitem').map((l) => l.textContent)).toEqual(['GET /repos/acme/*/issues', 'POST /search'])
+  expect(dialog).toHaveTextContent('You2 paths · Open · Any drop')
+  expect(within(dialog).getByText('Issues and pull requests.')).toBeInTheDocument()
+  expect(within(dialog).getByRole('link', { name: 'https://docs.github.com/rest' })).toHaveAttribute('href', 'https://docs.github.com/rest')
+  expect(within(dialog).queryByRole('button', { name: /Connect|Sign in/ })).toBeNull()
+  expect(within(dialog).queryByText('Your sign-in')).toBeNull()
+  expect(dialog).not.toHaveTextContent('schema')
+})
+
+test('an API with every GET path says so, and the filter offers APIs as a kind', async () => {
+  others = [warehouse, { ...github, scope: { all: true }, grants: [{ kind: 'everyone', value: '', all: true, policy: 'open', visibility: 'any' }] }]
+  renderApp(<Connections />)
+  const row = await screen.findByRole('row', { name: 'github' })
+  expect(row).toHaveTextContent('Every GET path · Open')
+  const show = screen.getByRole('group', { name: 'Show' })
+  expect(within(show).getAllByRole('button').map((b) => b.textContent?.replace(/\s*\d+$/, ''))).toEqual(['All', 'Databases', 'MCP servers', 'APIs'])
+  await userEvent.click(within(show).getByRole('button', { name: /APIs/ }))
+  expect(screen.getAllByRole('row').slice(1).map((r) => within(r).getAllByRole('button')[0].textContent)).toEqual(['github'])
+  await userEvent.click(await screen.findByRole('button', { name: 'github' }))
+  expect(within(await screen.findByRole('dialog', { name: 'github' })).getByText('Every path with GET')).toBeInTheDocument()
+})
+
+test('the kinds are counted apart: an API is neither a database nor an MCP server', async () => {
+  others = [warehouse, status, github]
+  renderApp(<Connections />)
+  await screen.findByRole('row', { name: 'github' })
+  const show = screen.getByRole('group', { name: 'Show' })
+  const counts = Object.fromEntries(within(show).getAllByRole('button').map((b) => [b.textContent?.replace(/\s*\d+$/, ''), Number(b.textContent?.match(/\d+$/)?.[0])]))
+  expect(counts).toMatchObject({ Databases: 1, 'MCP servers': 3, APIs: 1 })
+  await userEvent.click(within(show).getByRole('button', { name: /MCP servers/ }))
+  const names = screen.getAllByRole('row').slice(1).map((r) => within(r).getAllByRole('button')[0].textContent)
+  expect(names).not.toContain('github')
+  expect(names).not.toContain('warehouse')
+  expect(names).toContain('status')
+})
+
+test('an admin no grant names may call every path with GET, and a POST a grant names', async () => {
+  others = [{ ...github, scope: { all: true, scope: [{ method: 'POST', path: '/search' }] }, grants: [] }]
+  renderApp(<Connections />)
+  const row = await screen.findByRole('row', { name: 'github' })
+  expect(row).toHaveTextContent('As an admin')
+  expect(row).toHaveTextContent('Every GET path, 1 more')
+  await userEvent.click(screen.getByRole('button', { name: 'github' }))
+  const dialog = await screen.findByRole('dialog', { name: 'github' })
+  expect(within(dialog).getByText('Every path with GET')).toBeInTheDocument()
+  expect(within(dialog).getByRole('list', { name: 'What you may call' })).toHaveTextContent('POST /search')
+  expect(within(dialog).getByText('No grant names you. As an admin you may call every path with GET.')).toBeInTheDocument()
+})
+
+test('a path two grants both name is said once', async () => {
+  const twice = [{ method: 'GET' as const, path: '/items' }, { method: 'GET' as const, path: '/items' }, { method: 'POST' as const, path: '/search' }]
+  others = [{ ...github, scope: { all: false, scope: twice } }]
+  renderApp(<Connections />)
+  const row = await screen.findByRole('row', { name: 'github' })
+  expect(row).toHaveTextContent('2 paths')
+  await userEvent.click(screen.getByRole('button', { name: 'github' }))
+  const dialog = await screen.findByRole('dialog', { name: 'github' })
+  expect(within(within(dialog).getByRole('list', { name: 'What you may call' })).getAllByRole('listitem').map((l) => l.textContent)).toEqual(['GET /items', 'POST /search'])
+})

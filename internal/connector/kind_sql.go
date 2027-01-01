@@ -43,6 +43,9 @@ func (sqlKind) ValidateDef(def QueryDef) error {
 	if def.Tool != "" {
 		return fmt.Errorf("query %s has a tool, and its source %s runs sql", def.Name, def.Source)
 	}
+	if def.HTTP != nil {
+		return fmt.Errorf("query %s has a path, and its source %s does not call an api", def.Name, def.Source)
+	}
 	return nil
 }
 

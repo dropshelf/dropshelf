@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"strings"
 
+	"github.com/google/jsonschema-go/jsonschema"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/dropshelf/dropshelf/internal/api"
@@ -28,9 +29,32 @@ type sourceIn struct {
 type runQueryIn struct {
 	Source string            `json:"source" jsonschema:"the source's name, as list_sources gives it"`
 	SQL    string            `json:"sql,omitempty" jsonschema:"for a database: one SELECT in the source's dialect; :name placeholders take values from params"`
-	Params map[string]string `json:"params,omitempty" jsonschema:"values for the :name placeholders, as strings"`
+	Params map[string]string `json:"params,omitempty" jsonschema:"for sql: values for the :name placeholders, as strings"`
 	Tool   string            `json:"tool,omitempty" jsonschema:"for an MCP server: one of the tools the source allows, as describe_source lists them"`
 	Args   map[string]any    `json:"args,omitempty" jsonschema:"the tool's arguments, as its input schema in describe_source names them"`
+	Path   string            `json:"path,omitempty" jsonschema:"for an API: the call's path, added to the source's base address, such as /repos/acme/site/issues"`
+	Method string            `json:"method,omitempty" jsonschema:"for an API: GET (the default) or POST"`
+	Query  json.RawMessage   `json:"query,omitempty" jsonschema:"for an API: the call's query string, as an object of names and values; a list repeats the name"`
+	Body   json.RawMessage   `json:"body,omitempty" jsonschema:"for an API: the JSON body of a POST, as an object"`
+	Pick   string            `json:"pick,omitempty" jsonschema:"for an API: a dotted path into the answer, such as data.items; the rest is dropped"`
+	Fields []string          `json:"fields,omitempty" jsonschema:"for an API: the keys to keep of the answer, or of each item of a list"`
+}
+
+// runQueryInput is run_query's input with its list spelled as one type, which every client reads.
+func runQueryInput() *jsonschema.Schema {
+	s, err := jsonschema.For[runQueryIn](nil)
+	if err != nil {
+		panic("mcpserver: run_query's input schema: " + err.Error())
+	}
+	f := s.Properties["fields"]
+	f.Type, f.Types = "array", nil
+	// Passed on as they arrive. A whole number wider than 2^53 is rounded before it reaches a tool,
+	// as every tool's arguments are.
+	for _, k := range []string{"query", "body"} {
+		p := s.Properties[k]
+		s.Properties[k] = &jsonschema.Schema{Type: "object", Description: p.Description}
+	}
+	return s
 }
 
 func (s *server) connectorTools() []toolSpec {
@@ -67,15 +91,19 @@ func (s *server) sourceCall(ctx context.Context, hdr http.Header, tok, method, p
 		fail, err := s.fail(ctx, hdr, tok, res, "")
 		return nil, fail, err
 	}
+	// Numbers are kept as they were written: an id wider than a float holds is not rounded on
+	// its way to the agent.
 	var out map[string]any
-	if err := decode(res, &out); err != nil {
+	dec := json.NewDecoder(res.Body)
+	dec.UseNumber()
+	if err := dec.Decode(&out); err != nil {
 		return nil, nil, err
 	}
 	return out, nil, nil
 }
 
 func (s *server) listSourcesTool(srv *mcp.Server) {
-	t := &mcp.Tool{Name: "list_sources", Description: "The company data sources you may read from a drop. A database (kind sql) comes with its driver (the SQL dialect), your scope on it (everything, or the schemas and tables your grants name), and the grants that name you with their rules: policy (" + connector.PolicyWords() + ") and visibility (restricted: only restricted or private drops may run queries under that grant). An MCP server (kind mcp) comes with which tools a query may call (allow readonly: every tool that says it only reads; allow listed: the ones in tools; allow all: every tool, including one that writes) and whether you are connected (auth none needs no connection): its queries run with a member's own connection, so the server decides what each member sees. Call describe_source for a source's tables or tools.",
+	t := &mcp.Tool{Name: "list_sources", Description: "The company data sources you may read from a drop. A database (kind sql) comes with its driver (the SQL dialect), your scope on it (everything, or the schemas and tables your grants name), and the grants that name you with their rules: policy (" + connector.PolicyWords() + ") and visibility (restricted: only restricted or private drops may run queries under that grant). An MCP server (kind mcp) comes with which tools a query may call (allow readonly: every tool that says it only reads; allow listed: the ones in tools; allow all: every tool, including one that writes) and whether you are connected (auth none needs no connection): its queries run with a member's own connection, so the server decides what each member sees. An API (kind http) comes with its base address, the admin's note, a link to its documentation, and your scope on it: the methods and path patterns your grants name (* is one path segment, ** at the end is everything below); its calls run with the source's own credential. Call describe_source for a source's tables, tools or paths.",
 		Annotations: readOnly, OutputSchema: map[string]any{"type": "object", "required": []any{"sources"},
 			"properties": map[string]any{"sources": map[string]any{"type": "array", "items": portable(api.ResolvedSchema("MemberSource"))}}}}
 	mcp.AddTool(srv, t, func(ctx context.Context, req *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, any, error) {
@@ -107,7 +135,7 @@ func (s *server) listSourcesTool(srv *mcp.Server) {
 }
 
 func (s *server) describeSourceTool(srv *mcp.Server) {
-	t := &mcp.Tool{Name: "describe_source", Description: "What a source holds, so the query you write names real things. For a database: the tables and views your grants admit, with their columns and types; a table you may read only through a view is not listed, so read it through the view. For an MCP server: the tools a query may call, each with its description and the schema of its arguments, read with your own connection; if you are not connected the error says where to connect. No rows; run_query reads some.",
+	t := &mcp.Tool{Name: "describe_source", Description: "What a source holds, so the query you write names real things. For a database: the tables and views your grants admit, with their columns and types; a table you may read only through a view is not listed, so read it through the view. For an MCP server: the tools a query may call, each with its description and the schema of its arguments, read with your own connection; if you are not connected the error says where to connect. For an API: its base address, the admin's note, a link to its documentation, and the methods and paths your grants admit; read the documentation for what each path answers. No rows; run_query reads some.",
 		Annotations: readOnly}
 	mcp.AddTool(srv, t, func(ctx context.Context, req *mcp.CallToolRequest, in sourceIn) (*mcp.CallToolResult, any, error) {
 		tok, err := token(req)
@@ -118,6 +146,21 @@ func (s *server) describeSourceTool(srv *mcp.Server) {
 		if err != nil || fail != nil {
 			return fail, nil, err
 		}
+		if base, isAPI := out["baseUrl"].(string); isAPI {
+			scope, _ := out["scope"].(map[string]any)
+			paths, _ := scope["scope"].([]any)
+			may := fmt.Sprintf("%d paths you may call", len(paths))
+			if len(paths) == 1 {
+				may = "1 path you may call"
+			}
+			if all, _ := scope["all"].(bool); all {
+				may = "every path with GET"
+				if len(paths) > 0 {
+					may += fmt.Sprintf(", and %d more your grants name", len(paths))
+				}
+			}
+			return ok(fmt.Sprintf("%s: an API at %s, %s", in.Name, base, may), out), out, nil
+		}
 		if tools, isTools := out["tools"].([]any); isTools {
 			return ok(fmt.Sprintf("%s: %d tools a query may call", in.Name, len(tools)), out), out, nil
 		}
@@ -127,20 +170,58 @@ func (s *server) describeSourceTool(srv *mcp.Server) {
 }
 
 func (s *server) runQueryTool(srv *mcp.Server) {
-	t := &mcp.Tool{Name: "run_query", Description: "Try a query before putting it in a drop's _dropshelf/queries.yaml. On a database: one SELECT, checked as a deploy checks a drop's queries (your scope, a view's tables only through the view, read only, no denied functions), never cached, at most 100 rows; viewer parameters (:viewer_email and the like) are your own. On an MCP server: one tool the source allows, with its args, called once with your own connection; the answer's result is what the tool returned, and a source that allows all tools may run one that writes.",
+	t := &mcp.Tool{Name: "run_query", Description: "Try a query before putting it in a drop's _dropshelf/queries.yaml. On a database: one SELECT, checked as a deploy checks a drop's queries (your scope, a view's tables only through the view, read only, no denied functions), never cached, at most 100 rows; viewer parameters (:viewer_email and the like) are your own. On an MCP server: one tool the source allows, with its args, called once with your own connection; the answer's result is what the tool returned, and a source that allows all tools may run one that writes. On an API: one call, a path with an optional method, query, body, pick and fields, sent once with the source's credential and never cached; a GET runs on any path your grants cover, a POST only where a grant of yours covers it and serves new queries at once; the answer's result is what the API returned after pick and fields, and a failure's detail ends with what the API said. Write an id wider than 2^53 as a string, or in the path: a number that wide is rounded on the way here.",
 		// A SELECT changes nothing, but the tool of an MCP source is the source's to allow, and one that
 		// allows all tools may run a tool that writes. The hint covers the most a call can do.
-		Annotations: anyRequest, OutputSchema: queryAnswerSchema()}
+		Annotations: anyRequest, InputSchema: runQueryInput(), OutputSchema: queryAnswerSchema()}
 	mcp.AddTool(srv, t, func(ctx context.Context, req *mcp.CallToolRequest, in runQueryIn) (*mcp.CallToolResult, any, error) {
 		tok, err := token(req)
 		if err != nil {
 			return nil, nil, err
 		}
 		payload := map[string]any{"sql": in.SQL, "params": in.Params}
-		if in.Tool != "" {
-			if in.SQL != "" {
-				return invalidInput("give sql for a database or tool for an MCP server, not both"), nil, nil
+		given := 0
+		for _, set := range []bool{in.SQL != "", in.Tool != "", in.Path != ""} {
+			if set {
+				given++
 			}
+		}
+		if given > 1 {
+			return invalidInput("give one of sql, tool or path: sql for a database, tool for an MCP server, path for an API"), nil, nil
+		}
+		// What belongs to another way of asking is refused, never dropped: the call sent without
+		// it would be another call than the one that was meant.
+		call := in.Method != "" || len(in.Query) > 0 || len(in.Body) > 0 || in.Pick != "" || len(in.Fields) > 0
+		switch {
+		case call && in.Path == "":
+			return invalidInput("method, query, body, pick and fields go with path, for a call on an API"), nil, nil
+		case len(in.Args) > 0 && in.Tool == "":
+			return invalidInput("args goes with tool, for an MCP server: a call on an API takes query and body"), nil, nil
+		case len(in.Params) > 0 && in.Tool != "":
+			return invalidInput("params are for sql: a tool takes its values in args"), nil, nil
+		}
+		if in.Path != "" {
+			if len(in.Params) > 0 {
+				return invalidInput("params are for sql: a call's values are written out in path, query and body"), nil, nil
+			}
+			payload = map[string]any{"path": in.Path}
+			if in.Method != "" {
+				payload["method"] = in.Method
+			}
+			if len(in.Query) > 0 {
+				payload["query"] = in.Query
+			}
+			if len(in.Body) > 0 {
+				payload["body"] = in.Body
+			}
+			if in.Pick != "" {
+				payload["pick"] = in.Pick
+			}
+			if len(in.Fields) > 0 {
+				payload["fields"] = in.Fields
+			}
+		}
+		if in.Tool != "" {
 			args := in.Args
 			if args == nil {
 				args = map[string]any{}
@@ -157,6 +238,13 @@ func (s *server) runQueryTool(srv *mcp.Server) {
 		}
 		if in.Tool != "" {
 			return ok(fmt.Sprintf("%s answered on %s, with your own connection", in.Tool, in.Source), out), out, nil
+		}
+		if in.Path != "" {
+			method := in.Method
+			if method == "" {
+				method = "GET"
+			}
+			return ok(fmt.Sprintf("%s %s answered on %s", method, in.Path, in.Source), out), out, nil
 		}
 		rows, _ := out["rows"].([]any)
 		what := "rows"
@@ -182,7 +270,7 @@ func queryAnswerSchema() map[string]any {
 	// A tool call's result is whatever the tool returned: the same spelling, for the same reason.
 	if props, ok := s["properties"].(map[string]any); ok {
 		if _, has := props["result"]; has {
-			props["result"] = map[string]any{"anyOf": cell, "description": "for a tool call on an MCP server: what the tool returned"}
+			props["result"] = map[string]any{"anyOf": cell, "description": "for a tool call on an MCP server: what the tool returned; for a call on an API: its answer, after pick and fields"}
 		}
 	}
 	return s

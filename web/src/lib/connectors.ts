@@ -51,7 +51,13 @@ export function plural(n: number, one: string, many = `${one}s`): string {
 }
 
 /** scopeWords is what a grant may read, counted: "Everything", "3 schemas, 2 tables". */
-export function scopeWords(g: Pick<SourceGrant, 'all' | 'scope'>): string {
+export function scopeWords(g: Pick<SourceGrant, 'all' | 'scope'>, kind?: string): string {
+  if (kind === 'http') {
+    // Everything on an API is every GET, so a path a grant names beside it is still counted.
+    const paths = (g.scope ?? []).filter((e) => e.path).length
+    if (g.all) return paths ? `Every GET path, ${paths} more` : 'Every GET path'
+    return paths ? plural(paths, 'path') : 'Nothing'
+  }
   if (g.all) return 'Everything'
   const entries = g.scope ?? []
   const schemas = entries.filter((e) => !e.table).length
@@ -70,18 +76,18 @@ export function sortGrants<T extends { kind: string; value?: string }>(gs: T[]):
 }
 
 /** driverName is the driver as the page says it. */
-export const driverName = (d: string) => (d === 'snowflake' ? 'Snowflake' : d === 'postgres' ? 'Postgres' : d === 'mcp' ? 'MCP server' : d)
+export const driverName = (d: string) => (d === 'snowflake' ? 'Snowflake' : d === 'postgres' ? 'Postgres' : d === 'mcp' ? 'MCP server' : d === 'http' ? 'HTTP API' : d)
 
 /** SourceKind is a source's kind as the app draws it: one it knows, or other for a kind this version does not know. */
-export type SourceKind = 'sql' | 'mcp' | 'documents' | 'other'
+export type SourceKind = 'sql' | 'mcp' | 'documents' | 'http' | 'other'
 
 /** sourceKind reads the kind the server gives a source. A name the app does not know is other, never a guess. */
 export function sourceKind(src: { kind?: string }): SourceKind {
-  return src.kind === 'sql' || src.kind === 'mcp' || src.kind === 'documents' ? src.kind : 'other'
+  return src.kind === 'sql' || src.kind === 'mcp' || src.kind === 'documents' || src.kind === 'http' ? src.kind : 'other'
 }
 
 /** takesGrants is whether a source's kind takes grants: who may use it, and what each may read. */
-export const takesGrants = (src: { kind?: string }) => sourceKind(src) === 'sql'
+export const takesGrants = (src: { kind?: string }) => sourceKind(src) === 'sql' || sourceKind(src) === 'http'
 
 /** kindWord is a source's kind in words, which every row, header and query shows beside its icon. A kind the app does not know is named as the server names it. */
 export function kindWord(kind: string): string {
@@ -93,6 +99,8 @@ export function kindWord(kind: string): string {
       return 'MCP server'
     case 'documents':
       return 'Documents'
+    case 'http':
+      return 'HTTP API'
     case 'other':
       return kind || 'Source'
     default:
@@ -124,6 +132,7 @@ export const configOf = (s: ConnectorSource) => s.config as unknown as Config
 /** pointsTo is where a source points: db.internal:5432/sales, the Snowflake account, or a server's address. A driver the app does not know points nowhere it can say. */
 export function pointsTo(driver: string, c: Config): string {
   if (driver === 'mcp') return String(c.url ?? '')
+  if (driver === 'http') return String(c.baseUrl ?? '')
   if (driver === 'snowflake') return String(c.account ?? '')
   if (driver !== 'postgres') return ''
   const port = c.port ? `:${c.port}` : ''
@@ -134,6 +143,42 @@ export function pointsTo(driver: string, c: Config): string {
 export type McpConfig = { url?: string; auth?: string; allow?: string; oauthClientId?: string; oauthIssuer?: string; tools?: string[]; drops?: string; policy?: string; access?: string }
 
 export const mcpConfigOf = (s: ConnectorSource): McpConfig => (s.config ?? {}) as unknown as McpConfig
+
+/** HttpConfig is the driver fields of a source that is an API. */
+export type HttpConfig = { baseUrl?: string; auth?: string; user?: string; header?: string; headers?: Record<string, string>; private?: boolean; rootCert?: string; checkPath?: string; note?: string; docs?: string }
+
+export const httpConfigOf = (s: Pick<ConnectorSource, 'config'>): HttpConfig => (s.config ?? {}) as unknown as HttpConfig
+
+/** httpSignInWord is how an API source signs in, as its row, header and form say it. */
+export const httpSignInWord = (auth: string | undefined) => (auth === 'bearer' ? 'Bearer token' : auth === 'basic' ? 'Basic' : auth === 'header' ? 'Header' : 'No sign-in')
+
+const originOf = (url: string | undefined) => {
+  try {
+    const u = new URL((url ?? '').trim())
+    return u.protocol === 'https:' || u.protocol === 'http:' ? u.origin : ''
+  } catch {
+    return ''
+  }
+}
+
+/**
+ * sameDoor is whether an API source's credential would be sent where, and as, it was stored for:
+ * the same scheme, host and port, the same sign-in, user and header name, under the same root
+ * certificate. Where it is not, the server does not keep the credential and asks for it again.
+ */
+export function sameDoor(was: HttpConfig, now: HttpConfig): boolean {
+  return originOf(now.baseUrl) !== '' && doorKey(was) === doorKey(now)
+}
+
+/**
+ * doorKey is where, and as what, a config would send a credential, as one text: two configs with
+ * the same key send it to the same place in the same way. An address with no origin yet, such as
+ * one half typed, stands as it is written, so an edit elsewhere in the form does not change the key.
+ */
+export function doorKey(c: HttpConfig): string {
+  const base = c.baseUrl ?? ''
+  return JSON.stringify([originOf(base) || base.trim(), c.auth ?? '', c.user ?? '', (c.header ?? '').toLowerCase(), (c.rootCert ?? '').trim()])
+}
 
 export type Unit = 's' | 'm' | 'h'
 
@@ -151,8 +196,9 @@ export function seconds(d: { n: number; unit: Unit }): number {
   return d.n * (d.unit === 'h' ? 3600 : d.unit === 'm' ? 60 : 1)
 }
 
-/** entryKey names a scope entry: "sales" for a schema, "sales.revenue" for a table, the database first on Snowflake. */
+/** entryKey names a scope entry: "sales" for a schema, "sales.revenue" for a table, the database first on Snowflake, and "GET /items" for a method and a path on an API. */
 export function entryKey(e: ScopeEntry): string {
+  if (e.path) return `${e.method ?? 'GET'} ${e.path}`
   return [e.database, e.schema, e.table].filter(Boolean).join('.')
 }
 
@@ -189,4 +235,24 @@ export function rowKeys(attr: string) {
       next.focus()
     }
   }
+}
+
+/** CallRequest is the request a query on an API sends, as the server gives it with the query. Its query and body hold any JSON, which the generated type cannot say. */
+export type CallRequest = Omit<NonNullable<QueryApproval['request']>, 'query' | 'body'> & { query?: Record<string, unknown>; body?: Record<string, unknown> }
+
+/** callOf is a query's request, when it is a call on an API. */
+export const callOf = (q: { request?: QueryApproval['request'] }): CallRequest | undefined => (q.request ? (q.request as CallRequest) : undefined)
+
+/** callWords is a call in a line: its method and its path, as a queries file writes them. */
+export const callWords = (c: CallRequest) => `${c.method ?? 'GET'} ${c.path ?? ''}`
+
+/** uniqueEntries is a scope's entries with each thing said once: two grants that name the same path or table add one entry. */
+export function uniqueEntries(entries: ScopeEntry[] | undefined): ScopeEntry[] {
+  const seen = new Set<string>()
+  return (entries ?? []).filter((e) => {
+    const k = entryKey(e)
+    if (seen.has(k)) return false
+    seen.add(k)
+    return true
+  })
 }

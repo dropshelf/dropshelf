@@ -18,6 +18,7 @@ import (
 	"github.com/dropshelf/dropshelf/internal/blob"
 	"github.com/dropshelf/dropshelf/internal/config"
 	"github.com/dropshelf/dropshelf/internal/connector"
+	"github.com/dropshelf/dropshelf/internal/connector/httpkind"
 	"github.com/dropshelf/dropshelf/internal/deploy"
 	"github.com/dropshelf/dropshelf/internal/obs"
 	"github.com/dropshelf/dropshelf/internal/retention"
@@ -368,6 +369,8 @@ func toolbox(args []string, stdout, stderr io.Writer) int {
 			return 1
 		}
 		defer rt.Close()
+		// A source that calls an API is saved and checked under the instance's own settings.
+		httpkind.Setup(server.HTTPKindOptions(cfg, rt.Sealer()))
 		t.admin.Connectors, t.admin.ConnectorDefaults = rt, cfg.Connectors.Defaults
 		// Publish keeps the server's rules: a version is checked against today's grants before it
 		// goes live, and one that starts serving re-checks its queries.

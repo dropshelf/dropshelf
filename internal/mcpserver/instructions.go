@@ -14,7 +14,7 @@ const maxInstructions = 1600
 
 // connectorsSentence is the connectors flow (design 2026-10-26 section 14.3), said only where
 // connectors are on, since an agent told of tools it is not served would look for them.
-const connectorsSentence = " Company data: list_sources and describe_source show sources, run_query tries SQL or an MCP tool; queries go in _dropshelf/queries.yaml, read by dropshelf.connect(); pending waits for an admin; SQL runs as its publisher, MCP tools as each visitor."
+const connectorsSentence = " Company data: list_sources and describe_source show sources, run_query tries SQL, an MCP tool or an API call; queries go in _dropshelf/queries.yaml, read by dropshelf.connect(); pending waits for an admin; SQL runs as its publisher, MCP tools as each visitor, API calls as the source."
 
 // listedSentence is how an agent answers from what drops list, said only where listed queries are
 // on. It ends on the one rule about the words that come back with an answer.

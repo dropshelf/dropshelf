@@ -1,10 +1,10 @@
-import { ChevronRight, Database, Globe, Plug } from 'lucide-react'
+import { Braces, ChevronRight, Database, Globe, Plug } from 'lucide-react'
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { useSearchParams } from 'react-router'
 import { detailOf } from '../../api/client'
 import { useConnect, useConnections, useDisconnect, useMemberSources, type MemberSource } from '../../api/connections'
 import type { Connection, SourceGrant } from '../../api/types'
-import { driverName, scopeWords, signInWord, sourceKind, whoName } from '../../lib/connectors'
+import { driverName, entryKey, scopeWords, uniqueEntries, signInWord, sourceKind, whoName } from '../../lib/connectors'
 import { policyUI } from '../../lib/extend'
 import Button from '../ui/Button'
 import { cn } from '../ui/cn'
@@ -49,23 +49,28 @@ function Ready() {
 
 /**
  * Item is one source as the list shows it. A database reads with its own login under the member's
- * grant; an MCP server either signs each person in (sign-in) or asks nobody to (open). conn is the
- * member's own connection to a server that signs them in.
+ * grant, and an API is called with its own credential under one; an MCP server either signs each
+ * person in (sign-in) or asks nobody to (open). conn is the member's own connection to a server that
+ * signs them in.
  */
-type Item = { name: string; kind: 'db' | 'signin' | 'open'; src: MemberSource; conn: Connection }
+type Item = { name: string; kind: 'db' | 'api' | 'signin' | 'open'; src: MemberSource; conn: Connection }
 
 function itemOf(src: MemberSource, conns: Connection[] | undefined): Item {
-  const kind = src.kind !== 'mcp' ? 'db' : src.auth === 'none' ? 'open' : 'signin'
+  const kind = src.kind === 'http' ? 'api' : src.kind !== 'mcp' ? 'db' : src.auth === 'none' ? 'open' : 'signin'
   // When the connections could not be read, the source's own connected flag still says the state.
   const conn = conns?.find((c) => c.source === src.name) ?? { source: src.name, url: '', auth: src.auth ?? 'oauth', state: src.connected && kind === 'signin' ? 'connected' : '' }
   return { name: src.name, kind, src, conn }
 }
 
+/** granted is a source that takes grants: a database or an API. */
+const granted = (it: Item) => it.kind === 'db' || it.kind === 'api'
+
 const needsYou = (it: Item) => it.kind === 'signin' && it.conn.state === 'needs_reauth'
 
-/** line2 tells a source apart under its name: a database's engine, or a server's address. */
+/** line2 tells a source apart under its name: a database's engine, or the address of an API or a server. */
 function line2(it: Item): string {
   if (it.kind === 'db') return `${driverName(it.src.driver)} database`
+  if (it.kind === 'api') return it.src.baseUrl || 'HTTP API'
   return it.conn.url || 'MCP server'
 }
 
@@ -76,14 +81,19 @@ function access(it: Item): [string, string] {
   const grants = it.src.grants ?? []
   // An admin reads every source whole, named by a grant or not: their scope is everything while no
   // grant of theirs is.
-  if (grants.length === 0 || (it.src.scope.all && !grants.some((g) => g.all))) return ['As an admin', 'Everything']
+  const kind = it.kind === 'api' ? 'http' : undefined
+  // Two grants that name the same thing name it once.
+  const scope = { all: it.src.scope.all, scope: uniqueEntries(it.src.scope.scope) }
+  // On an API everything is every GET, also for an admin: a POST is a path some grant names.
+  if (grants.length === 0 || (it.src.scope.all && !grants.some((g) => g.all))) return ['As an admin', it.kind === 'api' ? scopeWords(scope, kind) : 'Everything']
   const rule = grants.length === 1 ? policyUI(grants[0].policy).title : ''
-  return ['Granted by an admin', [scopeWords({ all: it.src.scope.all, scope: it.src.scope.scope }), rule].filter(Boolean).join(' · ')]
+  return ['Granted by an admin', [scopeWords(scope, kind), rule].filter(Boolean).join(' · ')]
 }
 
 const how: Record<Item['kind'], string> = {
   signin: 'Everyone who opens a drop calls it with their own sign-in, so the server decides what each person sees.',
   db: 'Your drops read it with a read-only login an admin set up. Everyone who opens a drop sees the same rows.',
+  api: 'Your drops call it the way an admin set it up. Nobody who opens a drop signs in to it.',
   open: 'Nobody signs in. Everyone who opens a drop gets the same answers.',
 }
 
@@ -100,7 +110,6 @@ function Part({ title, children }: { title: string; children: ReactNode }) {
   )
 }
 
-const entryName = (e: { database?: string; schema: string; table?: string }) => [e.database, e.schema, e.table].filter(Boolean).join('.')
 // A grant by email names the member themself; any other kind is named as the admin pages name it.
 const grantee = (g: SourceGrant) => (g.kind === 'email' ? 'You' : whoName(g))
 const reach = (g: SourceGrant) => (g.visibility === 'restricted' ? 'Restricted and private drops only' : 'Any drop')
@@ -112,7 +121,8 @@ const reach = (g: SourceGrant) => (g.visibility === 'restricted' ? 'Restricted a
  */
 function Details({ it, onConnect, onDisconnect, onClose }: { it: Item; onConnect: () => void; onDisconnect: () => void; onClose: () => void }) {
   const tools = it.src.tools ?? []
-  const icon = it.kind === 'db' ? <Database /> : it.kind === 'open' ? <Globe /> : <Plug />
+  const icon = it.kind === 'db' ? <Database /> : it.kind === 'api' ? <Braces /> : it.kind === 'open' ? <Globe /> : <Plug />
+  const paths = uniqueEntries(it.src.scope.scope).filter((e) => e.path)
   const action =
     it.kind !== 'signin' ? null : it.conn.state === 'connected' ? (
       <Button variant="secondary" onClick={onDisconnect}>
@@ -140,19 +150,62 @@ function Details({ it, onConnect, onDisconnect, onClose }: { it: Item; onConnect
       }
     >
       <div className="grid gap-4">
-        <Part title="How your drops read it">
+        <Part title={it.kind === 'api' ? 'How your drops call it' : 'How your drops read it'}>
           <p className="text-label">{how[it.kind]}</p>
         </Part>
-        {it.kind === 'db' ? (
+        {it.kind === 'api' ? (
+          <>
+            <Part title="What you may call">
+              {it.src.scope.all && <p className="text-label">Every path with GET</p>}
+              {paths.length > 0 && (
+                <ul className="flex flex-wrap gap-1" aria-label="What you may call">
+                  {paths.map((e) => (
+                    // A path can be long: its chip grows and breaks where a table's name would not.
+                    <li key={entryKey(e)} className={cn(chip, 'h-auto min-h-[22px] max-w-full py-0.5 break-all')}>
+                      {entryKey(e)}
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {!it.src.scope.all && paths.length === 0 && <p className="text-label">Nothing yet</p>}
+            </Part>
+            <Part title={(it.src.grants ?? []).length > 1 ? 'Your grants' : 'Your grant'}>
+              {(it.src.grants ?? []).length === 0 ? (
+                <p className="text-label">No grant names you. As an admin you may call every path with GET.</p>
+              ) : (
+                <ul className="grid gap-1.5">
+                  {(it.src.grants ?? []).map((g) => (
+                    <li key={`${g.kind}:${g.value}`} className="grid grid-cols-[110px_minmax(0,1fr)] gap-x-3 text-label">
+                      <span className="text-text-muted">{grantee(g)}</span>
+                      <span>
+                        {scopeWords(g, 'http')} · {policyUI(g.policy).title} · {reach(g)}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </Part>
+            {(it.src.note || it.src.docs) && (
+              <Part title="From the admin">
+                {it.src.note && <p className="text-label break-words whitespace-pre-wrap">{it.src.note}</p>}
+                {it.src.docs && (
+                  <a href={it.src.docs} target="_blank" rel="noreferrer" className="justify-self-start text-label break-all text-accent-text underline-offset-2 hover:underline focus-ring">
+                    {it.src.docs}
+                  </a>
+                )}
+              </Part>
+            )}
+          </>
+        ) : it.kind === 'db' ? (
           <>
             <Part title="What you may read">
               {it.src.scope.all ? (
                 <p className="text-label">Everything its login can read</p>
               ) : (
                 <ul className="flex flex-wrap gap-1" aria-label="What you may read">
-                  {(it.src.scope.scope ?? []).map((e) => (
-                    <li key={entryName(e)} className={chip}>
-                      {entryName(e)}
+                  {uniqueEntries(it.src.scope.scope).map((e) => (
+                    <li key={entryKey(e)} className={chip}>
+                      {entryKey(e)}
                     </li>
                   ))}
                 </ul>
@@ -211,7 +264,7 @@ function Details({ it, onConnect, onDisconnect, onClose }: { it: Item; onConnect
   )
 }
 
-type Filter = 'all' | 'needs' | 'db' | 'mcp'
+type Filter = 'all' | 'needs' | 'db' | 'mcp' | 'api'
 
 /**
  * Sources is the Data sources tab of Connections: every source an admin connected that the member may
@@ -252,13 +305,14 @@ export default function Sources() {
     all: items.length,
     needs: items.filter(needsYou).length,
     db: items.filter((it) => it.kind === 'db').length,
-    mcp: items.filter((it) => it.kind !== 'db').length,
+    mcp: items.filter((it) => !granted(it)).length,
+    api: items.filter((it) => it.kind === 'api').length,
   }
   // A choice is offered only when it would show something, and All only beside another choice.
-  const labels: Record<Filter, string> = { all: 'All', needs: 'Needs you', db: 'Databases', mcp: 'MCP servers' }
-  const offered = (['all', 'needs', 'db', 'mcp'] as const).filter((f) => f === 'all' || (counts[f] > 0 && counts[f] < items.length) || (f === 'needs' && counts.needs > 0))
+  const labels: Record<Filter, string> = { all: 'All', needs: 'Needs you', db: 'Databases', mcp: 'MCP servers', api: 'APIs' }
+  const offered = (['all', 'needs', 'db', 'mcp', 'api'] as const).filter((f) => f === 'all' || (counts[f] > 0 && counts[f] < items.length) || (f === 'needs' && counts.needs > 0))
   const shown: Filter = offered.includes(filter) ? filter : 'all'
-  const rows = items.filter((it) => shown === 'all' || (shown === 'needs' ? needsYou(it) : shown === 'db' ? it.kind === 'db' : it.kind !== 'db'))
+  const rows = items.filter((it) => shown === 'all' || (shown === 'needs' ? needsYou(it) : shown === 'db' ? it.kind === 'db' : shown === 'api' ? it.kind === 'api' : !granted(it)))
   const opened = open ? items.find((it) => it.name === open) : undefined
   const ready = !!sources.data && !list.isPending
 
@@ -387,8 +441,8 @@ export default function Sources() {
                 label={it.name}
                 mono
                 onOpen={() => setOpen(it.name)}
-                tile={<Tile>{it.kind === 'db' ? <Database /> : it.name.charAt(0).toUpperCase()}</Tile>}
-                line2={<span className={cn('truncate', it.kind !== 'db' && it.conn.url && 'font-mono')}>{line2(it)}</span>}
+                tile={<Tile>{it.kind === 'db' ? <Database /> : it.kind === 'api' ? <Braces /> : it.name.charAt(0).toUpperCase()}</Tile>}
+                line2={<span className={cn('truncate', ((it.kind === 'api' && it.src.baseUrl) || (!granted(it) && it.conn.url)) && 'font-mono')}>{line2(it)}</span>}
                 second={
                   <span className="grid">
                     <span className="truncate text-label text-text">{word}</span>

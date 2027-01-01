@@ -105,9 +105,10 @@ stored. It is a hint for what to show: the drop's host decides every change when
 
 ## Live company data
 
-A dashboard, a report, a tracker: the page reads a database or an MCP server an admin connected,
-through a query declared in the folder and called by its name. `dropshelf sources` lists what this
-instance has. `dropshelf sources show <source> <tool | table>` prints an entry to start from.
+A dashboard, a report, a tracker: the page reads a database, an MCP server or a JSON API an admin
+connected, through a query declared in the folder and called by its name. `dropshelf sources` lists
+what this instance has. `dropshelf sources show <source> <tool | table>` prints an entry to start
+from, and for an API `dropshelf sources show <source>` prints its paths and one.
 
 ```yaml
 # _dropshelf/queries.yaml
@@ -124,6 +125,11 @@ queries:
     source: tracker                  # an MCP server: a tool call in place of SQL
     tool: list_issues
     args: { status: open }
+  incidents:
+    source: status                   # a JSON API: a path in place of SQL
+    path: /v1/incidents
+    query: { state: open }
+    fields: [id, title, started_at]  # optional: keep these keys of each item
 ```
 
 ```js
@@ -131,13 +137,16 @@ const res = await dropshelf.connect('warehouse').run('daily_signups', { from: '2
 render(res.objects());               // [{ day, channel, signups }, ...]
 const issues = await dropshelf.connect('tracker').run('open_issues');
 show(issues.result);                 // what the tool returned
+const incidents = await dropshelf.connect('status').run('incidents');
+list(incidents.result);              // what the API answered, after fields
 updated.textContent = new Date(res.fetchedAt).toLocaleString();
 ```
 
 - Answers are cached, and `fetchedAt` says when they were read. Run the query again on a timer when
   the page must stay current.
-- A query on a database runs under the publisher's grant, so everyone who can open the drop sees its
-  answer. A query on an MCP server runs with each visitor's own connection.
+- A query on a database or a JSON API runs under the publisher's grant, so everyone who can open the
+  drop sees its answer. A query on an MCP server runs with each visitor's own connection.
+- On a JSON API a grant names methods and paths, and a query is one request.
 - A query can also read the drop's own documents, with no source: `collection: votes` and
   `count: true` count a collection for the page and for a member's agent that asks.
   `dropshelf guide platform documents` has its keys.

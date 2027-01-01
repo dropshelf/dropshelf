@@ -1,0 +1,177 @@
+---
+title: Use a JSON API's data in a drop
+description: Read a JSON API your admin has connected from a drop, through calls the drop declares and dropshelf sends with the company's credential.
+---
+
+A dropshelf drop can show data from a JSON API your company uses, such as an issue tracker or a
+status service. The drop names the calls it makes, and dropshelf sends each one with a credential
+the company holds. This page is for the member who builds such a drop.
+
+## Prerequisites
+
+- Your instance has connectors turned on, and an admin has added the API as a source.
+  [Turn on optional features](/docs/self-host/configure/features#connect-an-http-api) describes
+  both.
+- An admin has given you, or everyone, access to the source. Access names the paths you may call.
+  Some access is for restricted and private drops only. A public drop cannot publish a call that
+  runs under it, so make the drop restricted first.
+- The dropshelf CLI, or an agent connected over MCP, to find the paths and try a call.
+
+## Find what you may call
+
+A source is one API at one base address, such as `https://api.example.com`. Your access on it is a
+list of methods and paths.
+
+To see the sources you may use, run:
+
+```bash
+dropshelf sources
+```
+
+To see one source, run the command with its name:
+
+```bash
+dropshelf sources show tracker
+```
+
+The answer has the base address, a note from the admin, a link to the API's own documentation and
+the paths you may call. It ends with an entry to start your queries file from.
+
+A path in your access is a pattern. `*` stands for one part of a path, so `/projects/*/issues`
+covers `/projects/42/issues`. `**` at the end stands for everything below, and the path before it is
+covered too, so `/search/**` covers `/search` and `/search/issues`. Access to every path covers
+`GET` only. A `POST` is covered only by a path that
+names it.
+
+In the dashboard, open the account menu, select **Connections** and select the source's name to
+see the same paths. Over MCP, an agent has `list_sources` and `describe_source`.
+
+## Try a call
+
+Try a call before you declare it, to see what the API answers:
+
+```bash
+dropshelf sources run tracker --path /projects/42/issues --query state=open --pick items --fields id,title
+```
+
+dropshelf sends one request with the source's credential and prints the answer. A try is never
+cached. When the API refuses the call, the message ends with what the API said.
+
+To send a `POST`, add `--method POST` and the body as JSON with `--body`. Over MCP, an agent tries a
+call with `run_query` and a `path`.
+
+## Declare the call
+
+A drop's page never calls the API itself. You declare each call in the folder you publish, and
+the page runs it by name:
+
+1. Put a file named `_dropshelf/queries.yaml` at the root of the folder. Each query names its
+   source and the path it calls:
+
+   ```yaml
+   queries:
+     open_issues:
+       source: tracker
+       path: /projects/{{project}}/issues
+       query:
+         state: open
+         label: "{{label}}"
+       pick: items
+       fields: [id, title, web_url]
+       params:
+         project: { type: enum, values: ["42", "57"] }
+         label: { type: string, default: bug }
+   ```
+
+2. In the page, run the query through the in-page API:
+
+   ```js
+   const answer = await dropshelf.connect('tracker').run('open_issues', { project: '42' });
+   const issues = answer.result;
+   ```
+
+3. Publish the folder. dropshelf checks every call against your access and refuses a version with
+   a call that no path covers. The message names the call. Nothing is sent to the API when you
+   publish.
+
+A call takes these keys:
+
+- `path` is the call's path, added to the source's base address. It starts with `/`.
+- `method` is `GET` or `POST`. It is `GET` when you leave it out.
+- `query` is the query string, as names and values. A list sends the name once for each item.
+- `body` is the JSON body of a `POST`, at most 64 KB as you write it and 256 KB once a visitor's
+  values are filled in.
+- `pick` keeps one part of the answer. It is a dotted path of keys and list positions, such as
+  `data.items`. A `pick` that finds nothing fails the call with the code `source_failed`.
+- `fields` keeps the named keys of the answer, or of each item when the answer is a list. It names
+  at most 200 keys. An item that is not an object, such as a number in a list, is kept as it is.
+
+`pick` and `fields` run on the server, so the page receives only what they keep. A call with
+neither receives the whole answer, with its keys in the order the API wrote them.
+
+## Let a visitor choose a value
+
+A visitor can change only the parameters a query declares. A `{{name}}` placeholder takes a
+parameter's value under these rules:
+
+- In `path`, a placeholder is one whole part of the path. A value that is empty, is `.` or `..`, or
+  holds a slash or a backslash is refused, because an API could read it as another path.
+- In `query` and `body`, a placeholder that is a whole value takes a parameter of any type.
+- Inside longer text, a placeholder takes an enum, a number, a boolean, a date or a timestamp. It
+  never takes free text, because dropshelf cannot keep free text inside the quotes of the API's own
+  query language.
+- `{{viewer_id}}` and `{{viewer_email}}` are filled from the signed-in visitor, as a whole value
+  only. A call that uses them is answered separately for each visitor. For a visitor with no such
+  value, such as one who is not signed in, the call is refused with the code `bad_parameter`.
+
+A `string` parameter lets a visitor ask for any value. In a path, that is every item your access
+covers there, read with the company's credential. To limit what a visitor can read, use an `enum`.
+
+One query is one request. dropshelf does not follow an API's links to further pages, so ask for
+what the page shows with the API's own page size parameter.
+
+## How a call runs
+
+Each call runs with the source's credential, under the access of the member who published it. A
+visitor needs no access to the source, only to the drop. Everyone who can open the drop gets the
+same answer, unless the call uses `{{viewer_id}}` or `{{viewer_email}}`.
+
+Answers are cached for the source's cache time, 15 minutes unless an admin set another. A query's
+`cache` key asks for another time, never below the source's minimum.
+
+## When a call fails
+
+`run` rejects with an error whose `code` names what happened. The message carries the API's status
+when it gave an error status, and never what the API said, because an API's error can name data the
+visitor may not see.
+These codes are particular to an API:
+
+| Code | Status | Meaning |
+| --- | --- | --- |
+| `credential_refused` | 502 | The API answered 401 or 403. An admin renews the credential or widens what it may read. |
+| `upstream_refused` | 502 | The API refused the call with another 4xx status. |
+| `upstream_failed` | 502 | The API failed, or could not be reached. |
+| `upstream_redirect` | 502 | The API answered with a redirect, which dropshelf does not follow. |
+| `not_json` | 502 | The API's answer is not JSON. |
+| `address_refused` | 502 | The source's address is not one the server may call. An admin changes it. |
+| `upstream_busy` | 503 | The API is answering as many calls as it will. Retry after `Retry-After`. |
+
+The [JavaScript API reference](/docs/reference/javascript-api#query-errors) lists the codes every
+query shares, such as `bad_parameter`, `blocked` and `too_large`.
+
+A query stops for everyone when your access no longer covers its path, or when an admin denies it.
+The drop's owner and editors are told in the bell.
+
+## See the drop's calls
+
+To see the calls of the live version, open the drop, select the **Settings** tab and, under
+**Data**, open **Connected sources**. Each call sits under its source and shows its state and what
+it runs under.
+
+## Next steps
+
+- [Build on the drop platform](/docs/agents/platform#read-a-json-api)
+- [JavaScript API reference](/docs/reference/javascript-api)
+- [Use company data in a drop](/docs/use/company-data)
+- [Let agents ask a drop's queries](/docs/use/listed-queries)
+- [Share a drop](/docs/use/share)

@@ -4,11 +4,10 @@ import { ApiError, detailOf } from '../../api/client'
 import { useInstance } from '../../api/queries'
 import { grantsDryRun, useCatalog, useQueryApprovals, useTestFields, useUpdateSource } from '../../api/connectors'
 import type { AdminUser, ConnectorSource, GrantRef, Impact, ScopeEntry, SourceGrant } from '../../api/types'
-import { NOTE_MAX, driverName, grantName, noteLength, plural, refKey, sameRef, whoName } from '../../lib/connectors'
+import { NOTE_MAX, driverName, grantName, noteLength, plural, refKey, sameRef, whoName, sourceKind } from '../../lib/connectors'
 import Button from '../ui/Button'
 import { Select } from '../ui/Input'
 import Overlay from '../ui/Overlay'
-import { cn } from '../ui/cn'
 import { FieldError, Note } from './bits'
 import { policyList, policyUI } from '../../lib/extend'
 import { Slot } from '../Slot'
@@ -16,6 +15,9 @@ import { granteeLines } from '../../lib/grantees'
 import { GranteePicture } from './Grantee'
 import { dryRunLine } from './impact'
 import NoteField from './NoteField'
+import { pathsComplete, pathsOf } from '../../lib/httpForm'
+import PathsStep from './PathsStep'
+import Radios from './Radios'
 import ScopeTree from './ScopeTree'
 import WhoPicker from './WhoPicker'
 
@@ -33,9 +35,10 @@ function draftOf(g: SourceGrant): Draft {
   return { all: g.all, entries: g.scope ?? [], policy: g.policy ?? 'open', visibility: g.visibility ?? 'any', note: g.note ?? '' }
 }
 
-function grantOf(who: GrantRef, d: Draft, id?: string): SourceGrant {
+/** grantOf is the draft as a grant. api is a source whose grant names paths: a row left empty there is not sent. */
+function grantOf(who: GrantRef, d: Draft, id?: string, api = false): SourceGrant {
   const g: SourceGrant = { ...(id ? { id } : {}), kind: who.kind as SourceGrant['kind'], value: who.value ?? '', all: d.all, policy: d.policy, visibility: d.visibility }
-  if (!d.all) g.scope = d.entries
+  if (!d.all) g.scope = api ? pathsOf({ scope: d.entries }) : d.entries
   if (d.note.trim()) g.note = d.note.trim()
   return g
 }
@@ -134,24 +137,26 @@ export default function GrantOverlay({
   const whoWords = who ? whoName(who) : ''
   const label = isEdit && editing ? grantName(editing, name) : ''
 
+  // An API's grant names paths, a database's what is ticked in its catalog.
+  const api = sourceKind(source ?? {}) === 'http'
   const list = useMemo(() => {
     if (!snap || !who) return null
     if (isEdit && editing) {
       // The same grant, by its id: who it is for may change, and its queries stay bound to it.
       const at = snap.grants.findIndex((x) => sameRef(x, editing))
-      return snap.grants.map((x, i) => (i === at ? grantOf(who, draft, x.id) : x))
+      return snap.grants.map((x, i) => (i === at ? grantOf(who, draft, x.id, api) : x))
     }
-    const g = grantOf(who, draft)
+    const g = grantOf(who, draft, undefined, api)
     return [...snap.grants, g]
-  }, [snap, who, draft, isEdit, editing])
+  }, [snap, who, draft, isEdit, editing, api])
   // The served queries that run under the grant being edited, which go with it to a new grantee.
   const carried = (saved?.id && source?.usage?.grantQueries.find((q) => q.id === saved.id)?.queries) || 0
-  const complete = !!list && !clash && (draft.all || draft.entries.length > 0)
+  const complete = !!list && !clash && (api ? pathsComplete({ all: draft.all, scope: draft.entries }) : draft.all || draft.entries.length > 0)
   const wantsDry = complete && (!isEdit || moving || !sameScope(draft, savedDraft))
 
   // The dry run, half a second after the last change of who or of what they may read; the rules and
   // the note alone change nothing a re-check sees. An answer counts only for the key it was asked for.
-  const dryKey = wantsDry ? JSON.stringify({ who, all: draft.all, entries: draft.all ? [] : draft.entries, version: snap?.version }) : ''
+  const dryKey = wantsDry ? JSON.stringify({ who, all: draft.all, entries: draft.all ? [] : api ? pathsOf({ scope: draft.entries }) : draft.entries, version: snap?.version }) : ''
   useEffect(() => {
     if (!dryKey || !source || !list) return
     const ctl = new AbortController()
@@ -243,8 +248,11 @@ export default function GrantOverlay({
         return
       }
     }
-    if (!draft.all && draft.entries.length && who) {
-      setCleared(`What was ticked on ${name} was cleared: ${n} has its own tables.`)
+    // What was chosen belongs to the source it was chosen on: a database's tables are nothing to an
+    // API, nor its paths to a database. It goes with the source, also from behind Everything.
+    if (draft.entries.length) {
+      const nouns = sourceKind(next) === 'http' ? 'paths' : 'tables'
+      if (!draft.all && who) setCleared(`What was ${api ? 'chosen' : 'ticked'} on ${name} was cleared: ${n} has its own ${nouns}.`)
       setDraft((d) => ({ ...d, entries: [] }))
     }
   }
@@ -258,6 +266,11 @@ export default function GrantOverlay({
       return setMissing('Choose who first.')
     }
     if (clash) return setMissing(`${whoName(who)} already has a grant on ${name}. Edit that grant, or choose someone else.`)
+    if (api && !draft.all && pathsOf({ scope: draft.entries }).length === 0) return setMissing(`Add a path ${whoWords} may call first.`)
+    if (api && !pathsComplete({ all: draft.all, scope: draft.entries })) {
+      document.querySelector<HTMLElement>(`[id^="${ids}-read-path-"][aria-invalid="true"]`)?.focus()
+      return setMissing('Fix the paths first.')
+    }
     if (!draft.all && draft.entries.length === 0) return setMissing(`Choose what ${whoWords} may read first.`)
     if (noteLength(draft.note) > NOTE_MAX) {
       noteRef.current?.focus()
@@ -346,7 +359,7 @@ export default function GrantOverlay({
       if (b > 0) {
         return (
           <Note tone="warning">
-            <p>{`${lead} Saving blocks ${b} of them: what is set below no longer covers the tables ${b === 1 ? 'it reads' : 'they read'}.`}</p>
+            <p>{`${lead} Saving blocks ${b} of them: what is set below no longer covers ${api ? (b === 1 ? 'the call it makes' : 'the calls they make') : `the tables ${b === 1 ? 'it reads' : 'they read'}`}.`}</p>
           </Note>
         )
       }
@@ -574,9 +587,21 @@ export default function GrantOverlay({
         </section>
 
         <section className="space-y-2">
-          {stepLabel('3', `What ${who ? (moving && editing ? whoName(editing) : whoWords) : 'they'} may read`)}
+          {stepLabel('3', `What ${who ? (moving && editing ? whoName(editing) : whoWords) : 'they'} may ${api ? 'call' : 'read'}`)}
           {!who ? (
             waitWho
+          ) : api ? (
+            <>
+              <PathsStep
+                name={`${ids}-read`}
+                value={{ all: draft.all, scope: draft.entries }}
+                onChange={(v) => {
+                  setCleared('')
+                  setDraft((d) => ({ ...d, all: v.all, entries: v.scope }))
+                }}
+              />
+              {cleared && <p className="text-xs text-warning">{cleared}</p>}
+            </>
           ) : (
             <ReadStep
               name={`${ids}-read`}
@@ -705,36 +730,5 @@ function ReadStep({ name, label, source, draft, saved, cleared, onDraft }: { nam
         </>
       )}
     </div>
-  )
-}
-
-function Radios({
-  legend,
-  name,
-  value,
-  onChange,
-  options,
-  hideLegend,
-}: {
-  legend: string
-  name: string
-  value: string
-  onChange: (v: string) => void
-  options: { value: string; title: string; help: string }[]
-  hideLegend?: boolean
-}) {
-  return (
-    <fieldset className="space-y-2">
-      <legend className={cn('mb-2 text-label font-medium', hideLegend && 'sr-only')}>{legend}</legend>
-      {options.map((o) => (
-        <div key={o.value} className="flex items-start gap-2.5">
-          <input id={`${name}-${o.value}`} type="radio" name={name} value={o.value} checked={value === o.value} onChange={() => onChange(o.value)} className="mt-0.5 size-4 shrink-0 accent-[var(--accent)] focus-ring" />
-          <label htmlFor={`${name}-${o.value}`} className="cursor-pointer">
-            <span className="block text-label font-medium">{o.title}</span>
-            <span className="block text-xs text-text-muted">{o.help}</span>
-          </label>
-        </div>
-      ))}
-    </fieldset>
   )
 }

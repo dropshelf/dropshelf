@@ -58,6 +58,17 @@
     }
   },
   {
+    "slug": "demo-status",
+    "title": "Service status",
+    "related": ["incident", "issues"],
+    "needsAPI": true,
+    "guide": {
+      "tryit": "Select a service to read its incidents. TV pairing is degraded and Catalogue is down.",
+      "prompt": "Build a service status page that shows each service with its state, uptime and latency, and the incidents of the service I select. Read the data from our status API through a dropshelf HTTP connector, with one named call per request.",
+      "intro": "Two named calls read the demo status API with a token the source holds. The selected service fills one part of the second call's path."
+    }
+  },
+  {
     "slug": "demo-quiz",
     "title": "Team quiz",
     "needsDB": true,

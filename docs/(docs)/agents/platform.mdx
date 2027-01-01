@@ -275,6 +275,51 @@ These rules hold for every call:
 [Use an MCP server's data in a drop](/docs/use/mcp-data) explains connecting and what each visitor
 sees.
 
+## Read a JSON API
+
+A source can also be a JSON API an admin has added, such as an issue tracker's. A drop then declares
+the calls it makes, and dropshelf sends each with the source's own credential.
+
+To list open issues:
+
+1. Declare the call in `_dropshelf/queries.yaml`, with `path` in place of `sql`:
+
+   ```yaml
+   queries:
+     open_issues:
+       source: tracker
+       path: /projects/{{project}}/issues
+       query:
+         state: open
+       fields: [id, title, web_url]
+       params:
+         project: { type: enum, values: ["42", "57"] }
+   ```
+
+2. Run it from the page by name:
+
+   ```js
+   const answer = await dropshelf.connect('tracker').run('open_issues', { project: '42' });
+   const issues = answer.result;
+   ```
+
+3. Publish the drop. The deploy refuses a call that your access on the source does not cover.
+
+These rules hold for every call:
+
+- `path` is added to the source's base address. `method` is `GET`, or `POST` with a JSON `body` of
+  at most 64 KB.
+- Your access names methods and paths. `describe_source` over MCP, or `dropshelf sources show`,
+  lists them.
+- A `{{name}}` placeholder in `path` is one whole part of the path. In `query` and `body` it
+  follows the rules of a tool call's arguments.
+- `pick` keeps one part of the answer, and `fields` keeps the named keys of each item.
+- One query is one request. dropshelf follows no redirect and no link to a further page.
+- The answer's `result` is what the API returned after `pick` and `fields`.
+
+[Use a JSON API's data in a drop](/docs/use/http-data) explains access, trying a call and the error
+codes.
+
 ## List a query for agents
 
 A query can also answer members' agents, apart from the page. Add `listed: true` and a one-line

@@ -31,22 +31,29 @@ func (w Who) matches(g store.SourceGrant) bool {
 // 2): the union of the grants that match them, all if any of those is all. An admin's scope is all.
 // ok is false when no grant matches, which means w may not use the source.
 func ScopeFor(w Who, grants []store.SourceGrant) (Scope, bool) {
-	if w.Admin {
-		return Scope{All: true}, true
-	}
 	var s Scope
-	ok := false
+	ok, all := w.Admin, w.Admin
 	for _, g := range grants {
-		if !w.matches(g) {
+		// An admin may bind any grant, so theirs is every grant's.
+		if !w.Admin && !w.matches(g) {
 			continue
 		}
 		ok = true
-		if g.All {
-			return Scope{All: true}, true
-		}
+		all = all || g.All
 		s.Entries = append(s.Entries, g.Scope...)
 	}
-	return s, ok
+	if !all {
+		return s, ok
+	}
+	// Everything admits every table of a database and every GET of an API, so only what names
+	// another method is still worth saying beside it.
+	var beyond []store.ScopeEntry
+	for _, e := range s.Entries {
+		if e.Method != "" && e.Method != MethodGet {
+			beyond = append(beyond, e)
+		}
+	}
+	return Scope{All: true, Entries: beyond}, true
 }
 
 // MatchingGrants is the grants that name w, which carry the rules a query of theirs runs under.

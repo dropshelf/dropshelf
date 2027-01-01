@@ -152,3 +152,37 @@ func TestMigrateIssueDeskEndToEnd(t *testing.T) {
 	require.Equal(t, ExitOK, e.run("fetch", "/_dropshelf/connect/demo-tracker/list_issues?status=closed", "-d", "desk", "--version", "2"), e.err.String())
 	require.Contains(t, e.out.String(), "Asked for closed of all")
 }
+
+// A source that calls an API answers neither for a database nor for an MCP server, so a connector's
+// decision does not take its name: an answer the next scan would forget is refused when it is given.
+func TestDecideDoesNotTakeAnAPIForAConnector(t *testing.T) {
+	s := newRealServer(t, func(c *srvconfig.Config) {
+		c.Connectors.Enabled = true
+		c.Connectors.Secrets = []string{"0123456789abcdef0123456789abcdef"}
+		c.Connectors.MCP.AllowHTTP = true
+	})
+	now := time.Now()
+	require.NoError(t, s.st.Connectors().CreateSource(context.Background(), &store.ConnectorSource{ID: ulid.Make().String(), Name: "status-api",
+		Kind: "http", Driver: "http", Config: []byte(`{"baseUrl":"https://status.example.com","auth":"none"}`), CacheDefault: 15 * time.Minute, CacheMin: time.Second,
+		Timeout: 10 * time.Second, MaxRows: 1, MaxConcurrent: 2, MaxBytes: 1 << 20, CreatedAt: now, UpdatedAt: now}))
+	api, err := s.st.Connectors().GetSourceByName(context.Background(), "status-api")
+	require.NoError(t, err)
+	_, err = s.st.Connectors().SetGrants(context.Background(), api.ID, []store.SourceGrant{{ID: ulid.Make().String(), Kind: store.GrantEmail, Value: "alice@example.com", All: true}}, api.GrantsVersion)
+	require.NoError(t, err)
+	e := newTEnv(t)
+	s.signIn(e, s.alice())
+	dir := exported(t, e, "issuedesk")
+	require.Equal(t, ExitOK, e.run("migrate", "claude", "scan", "page"), e.err.String())
+	var id string
+	for _, d := range stateOf(t, dir).Decisions {
+		if d.Kind == migrate.DecideConnector {
+			id = d.ID
+		}
+	}
+	require.NotEmpty(t, id, "the page's connector is a decision when no source matches it")
+	require.Equal(t, ExitUsage, e.run("migrate", "claude", "decide", "page", id, "status-api"), e.out.String())
+	require.Contains(t, e.err.String(), "is no answer to")
+	for _, d := range stateOf(t, dir).Decisions {
+		require.NotEqual(t, "status-api", d.Answer)
+	}
+}

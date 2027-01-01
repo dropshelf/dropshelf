@@ -39,8 +39,10 @@ type QueryDef struct {
 	Tool string
 	Args json.RawMessage
 	// Docs is a read of one of the drop's own collections, on the built-in source DocsSource. A
-	// query has exactly one of SQL, Tool and Docs.
+	// query has exactly one of SQL, Tool, Docs and HTTP.
 	Docs *DocsDef
+	// HTTP is a call, for a source whose kind sends requests to an API.
+	HTTP *HTTPDef
 	// As names the grant the query runs under, kind:value, everyone or role; empty lets the deploy
 	// pick (grants addendum 3).
 	As     string
@@ -80,6 +82,12 @@ type queryYAML struct {
 	Listed      *bool                `yaml:"listed"`
 	Description *string              `yaml:"description"`
 	Note        *string              `yaml:"note"`
+	// A call's own keys (queryfile_http.go). fields, below, is a call's too.
+	Method yaml.Node `yaml:"method"`
+	Path   yaml.Node `yaml:"path"`
+	Query  yaml.Node `yaml:"query"`
+	Body   yaml.Node `yaml:"body"`
+	Pick   yaml.Node `yaml:"pick"`
 	// A collection query's own keys (queryfile_docs.go).
 	Collection string    `yaml:"collection"`
 	Where      yaml.Node `yaml:"where"`
@@ -137,11 +145,19 @@ func (q queryYAML) def(name string) (QueryDef, error) {
 	}
 	hasArgs := q.Args.Kind != 0 && !nullNode(&q.Args)
 	collection := q.Collection != ""
+	// A key that is written counts, with or without a value under it: an empty path is a mistake
+	// to name, not a key that was left out.
+	isCall := present(&q.Path)
 	if keys := q.docsKeys(); !collection && len(keys) > 0 {
 		return fail("%s is for a collection query, one that names a collection of the drop's own documents", keys[0])
 	}
+	if keys := q.callKeys(); !isCall && len(keys) > 0 {
+		return fail("%s is for a call, one that names a path under its source's base address", keys[0])
+	}
 	if collection {
 		switch {
+		case isCall:
+			return fail("names a collection and a path; a query is one statement, one tool call, one collection or one call")
 		case q.Source != "":
 			return fail("names a collection and a source; a collection query reads the drop's own documents and takes no source")
 		case q.SQL != "" || q.Tool != "":
@@ -160,6 +176,11 @@ func (q queryYAML) def(name string) (QueryDef, error) {
 	}
 	switch {
 	case collection:
+	case isCall && (q.SQL != "" || q.Tool != ""):
+		return fail("has a path beside sql or tool; a query is one statement, one tool call, one collection or one call")
+	case isCall && hasArgs:
+		return fail("has args, which are for a tool call")
+	case isCall:
 	case q.SQL == "" && q.Tool == "":
 		return fail("has no sql and no tool")
 	case q.SQL != "" && q.Tool != "":
@@ -168,6 +189,13 @@ func (q queryYAML) def(name string) (QueryDef, error) {
 		return fail("has args, which are for a tool call")
 	}
 	d := QueryDef{Name: name, Source: q.Source, SQL: q.SQL, Tool: q.Tool}
+	if isCall {
+		call, err := q.call()
+		if err != nil {
+			return fail("%v", err)
+		}
+		d.HTTP = call
+	}
 	if q.Tool != "" {
 		args, err := argsJSON(&q.Args)
 		if err != nil {

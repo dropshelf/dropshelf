@@ -293,14 +293,14 @@ func (r *connectors) DeleteSource(ctx context.Context, id string) error {
 	return affectedOrNotFound(res)
 }
 
-const queryCols = "deploy_id, name, source_id, COALESCE(sql, ''), COALESCE(tool, ''), args, sql_hash, params, to_json(viewer_params), cache_ms, columns, relations, named, bound_to, listed, description, note, docs"
+const queryCols = "deploy_id, name, source_id, COALESCE(sql, ''), COALESCE(tool, ''), args, sql_hash, params, to_json(viewer_params), cache_ms, columns, relations, named, bound_to, listed, description, note, docs, request"
 
 // scanQuery reads queryCols, and after them whatever more the statement selected, into more.
 func scanQuery(r scanner, more ...any) (*store.DropQuery, error) {
 	var q store.DropQuery
-	var params, viewer, columns, relations, named, bound, args, docs []byte
+	var params, viewer, columns, relations, named, bound, args, docs, request []byte
 	var cache sql.NullInt64
-	dest := append([]any{&q.DeployID, &q.Name, &q.SourceID, &q.SQL, &q.Tool, &args, &q.SQLHash, &params, &viewer, &cache, &columns, &relations, &named, &bound, &q.Listed, &q.Description, &q.Note, &docs}, more...)
+	dest := append([]any{&q.DeployID, &q.Name, &q.SourceID, &q.SQL, &q.Tool, &args, &q.SQLHash, &params, &viewer, &cache, &columns, &relations, &named, &bound, &q.Listed, &q.Description, &q.Note, &docs, &request}, more...)
 	if err := r.Scan(dest...); err != nil {
 		return nil, notFoundIfNoRows(err)
 	}
@@ -310,6 +310,9 @@ func scanQuery(r scanner, more ...any) (*store.DropQuery, error) {
 	}
 	if len(docs) > 0 {
 		q.Docs = json.RawMessage(docs)
+	}
+	if len(request) > 0 {
+		q.Request = json.RawMessage(request)
 	}
 	q.Relations, q.Named = json.RawMessage(relations), json.RawMessage(named)
 	if err := json.Unmarshal(bound, &q.BoundTo); err != nil {
@@ -353,11 +356,14 @@ func (r *connectors) PutDeployQueries(ctx context.Context, deployID string, qs [
 		if err != nil {
 			return err
 		}
-		// A row is a statement, a call or a read of a collection: the empty ones are stored as NULL,
-		// and the table refuses a row that is not exactly one of the three.
-		var stmt, tool, args, docs any
+		// A row is a statement, a call, a read of a collection or a request: the empty ones are
+		// stored as NULL, and the table refuses a row that is not exactly one of the four.
+		var stmt, tool, args, docs, request any
 		if len(q.Docs) > 0 {
 			docs = string(q.Docs)
+		}
+		if len(q.Request) > 0 {
+			request = string(q.Request)
 		}
 		if q.SQL != "" {
 			stmt = q.SQL
@@ -366,10 +372,10 @@ func (r *connectors) PutDeployQueries(ctx context.Context, deployID string, qs [
 			tool, args = q.Tool, jsonOrEmpty(q.Args, "{}")
 		}
 		if _, err := r.q.ExecContext(ctx, `INSERT INTO drop_queries (deploy_id, name, source_id, sql, sql_hash, params, viewer_params, cache_ms, columns,
-				relations, named, bound_to, tool, args, listed, description, note, docs)
-			VALUES ($1, $2, $3, $4, $5, $6, $7::text[], $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)`,
+				relations, named, bound_to, tool, args, listed, description, note, docs, request)
+			VALUES ($1, $2, $3, $4, $5, $6, $7::text[], $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)`,
 			deployID, q.Name, q.SourceID, stmt, q.SQLHash, jsonOrEmpty(q.Params, "[]"), viewer, cache, jsonOrEmpty(q.Columns, "[]"),
-			jsonOrEmpty(q.Relations, "[]"), jsonOrEmpty(q.Named, "[]"), string(boundJSON), tool, args, q.Listed, q.Description, q.Note, docs); err != nil {
+			jsonOrEmpty(q.Relations, "[]"), jsonOrEmpty(q.Named, "[]"), string(boundJSON), tool, args, q.Listed, q.Description, q.Note, docs, request); err != nil {
 			return err
 		}
 	}
@@ -462,7 +468,7 @@ const servingRow = `FROM drop_queries q JOIN deploys d ON d.id = q.deploy_id
 
 // latestQuery is a drop's query's SQL and who deployed it, from its serving version, or from its
 // newest version of any status when none serves it, so a list never shows a query without its SQL.
-const latestQuery = `(SELECT COALESCE(q.sql, '') AS sql, COALESCE(q.tool, '') AS tool, q.docs, d.created_by, q.params, q.bound_to, q.name,
+const latestQuery = `(SELECT COALESCE(q.sql, '') AS sql, COALESCE(q.tool, '') AS tool, q.docs, q.request, d.created_by, q.params, q.bound_to, q.name,
 		(q.listed AND COALESCE(d.id = drops.current_deploy_id, false)) AS listed, q.description, q.note FROM drop_queries q JOIN deploys d ON d.id = q.deploy_id
 	WHERE d.drop_id = a.drop_id AND q.source_id = a.source_id AND q.sql_hash = a.sql_hash
 	ORDER BY (d.purged_at IS NULL AND d.status IN ('live', 'ready', 'superseded')) DESC,
@@ -471,9 +477,9 @@ const latestQuery = `(SELECT COALESCE(q.sql, '') AS sql, COALESCE(q.tool, '') AS
 // Grant changes apply to retained queries even while archived. A restore can
 // serve them before its background recheck runs.
 const servedCols = `SELECT a.drop_id, drops.slug, a.source_id, a.sql_hash, s.name, a.state, COALESCE(a.prior_state, ''), a.reason, s.created_by,
-	s.relations, s.named, s.bound_to, s.tool
+	s.relations, s.named, s.bound_to, s.tool, s.request
 	FROM query_approvals a JOIN drops ON drops.id = a.drop_id
-	JOIN LATERAL (SELECT q.name, d.created_by, q.relations, q.named, q.bound_to, COALESCE(q.tool, '') AS tool ` + servingRow + `) s ON true
+	JOIN LATERAL (SELECT q.name, d.created_by, q.relations, q.named, q.bound_to, COALESCE(q.tool, '') AS tool, q.request ` + servingRow + `) s ON true
 	WHERE a.state <> 'denied' AND drops.deleted_at IS NULL AND `
 
 func (r *connectors) served(ctx context.Context, where string, arg any) ([]store.ServedQuery, error) {
@@ -485,10 +491,13 @@ func (r *connectors) served(ctx context.Context, where string, arg any) ([]store
 	out := []store.ServedQuery{}
 	for rows.Next() {
 		var q store.ServedQuery
-		var relations, named, bound []byte
+		var relations, named, bound, request []byte
 		if err := rows.Scan(&q.DropID, &q.DropSlug, &q.SourceID, &q.SQLHash, &q.Name, &q.State, &q.PriorState, &q.Reason, &q.DeployedBy,
-			&relations, &named, &bound, &q.Tool); err != nil {
+			&relations, &named, &bound, &q.Tool, &request); err != nil {
 			return nil, err
+		}
+		if len(request) > 0 {
+			q.Request = json.RawMessage(request)
 		}
 		q.Relations, q.Named = json.RawMessage(relations), json.RawMessage(named)
 		if err := json.Unmarshal(bound, &q.BoundTo); err != nil {
@@ -583,7 +592,7 @@ func (r *connectors) ListApprovals(ctx context.Context, opts store.ApprovalListO
 	rows, err := r.q.QueryContext(ctx, `SELECT `+approvalCols+`, drops.slug, s.name, COALESCE(l.sql, ''), COALESCE(l.tool, ''), COALESCE(l.created_by, ''), COALESCE(l.bound_to, '[]'),
 			COALESCE(st.runs, 0), COALESCE(st.cache_hits, 0), COALESCE(st.errors, 0), COALESCE(st.total_ms, 0), COALESCE(st.max_ms, 0), st.last_run_at,
 			COALESCE(st.last_error, ''), COALESCE(st.asks, 0), COALESCE(st.asks_stopped, 0),
-			COALESCE(l.name, ''), COALESCE(l.listed, false), COALESCE(l.description, ''), COALESCE(l.note, ''), ld.name IS NOT NULL, COALESCE(ld.reason, ''), l.docs
+			COALESCE(l.name, ''), COALESCE(l.listed, false), COALESCE(l.description, ''), COALESCE(l.note, ''), ld.name IS NOT NULL, COALESCE(ld.reason, ''), l.docs, l.request
 		FROM query_approvals a JOIN drops ON drops.id = a.drop_id JOIN connector_sources s ON s.id = a.source_id
 		LEFT JOIN LATERAL `+latestQuery+` l ON true
 		LEFT JOIN listing_denials ld ON ld.drop_id = a.drop_id AND ld.name = l.name
@@ -602,15 +611,18 @@ func (r *connectors) ListApprovals(ctx context.Context, opts store.ApprovalListO
 		var row store.ApprovalRow
 		var prior, by sql.NullString
 		var last sql.NullTime
-		var bound, docs []byte
+		var bound, docs, request []byte
 		if err := rows.Scan(scanApprovalInto(&row.QueryApproval, &prior, &by, &row.DecidedAt, &row.FirstName, &row.DropSlug, &row.SourceName,
 			&row.SQL, &row.Tool, &row.DeployedBy, &bound, &row.Stats7d.Runs, &row.Stats7d.CacheHits, &row.Stats7d.Errors, &row.Stats7d.TotalMS, &row.Stats7d.MaxMS,
 			&last, &row.Stats7d.LastError, &row.Stats7d.Asks, &row.Stats7d.AsksStopped,
-			&row.Name, &row.Listing.Listed, &row.Listing.Description, &row.Listing.Note, &row.Listing.Denied, &row.Listing.DeniedReason, &docs)...); err != nil {
+			&row.Name, &row.Listing.Listed, &row.Listing.Description, &row.Listing.Note, &row.Listing.Denied, &row.Listing.DeniedReason, &docs, &request)...); err != nil {
 			return store.Page[store.ApprovalRow]{}, err
 		}
 		if len(docs) > 0 {
 			row.Docs = json.RawMessage(docs)
+		}
+		if len(request) > 0 {
+			row.Request = json.RawMessage(request)
 		}
 		row.PriorState, row.DecidedBy, row.DecidedAt = prior.String, by.String, row.DecidedAt.UTC()
 		if err := json.Unmarshal(bound, &row.BoundTo); err != nil {

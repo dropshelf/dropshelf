@@ -160,10 +160,18 @@ source.
 | One answer | `5MB` | [`connectors.defaults.maxBytes`](/docs/reference/configuration#connectors) | 422 |
 | Connections one source opens, per replica | `4` | [`connectors.defaults.maxConcurrent`](/docs/reference/configuration#connectors) | 503 with `Retry-After` |
 | A `string` parameter | 1,000 characters | Fixed | 400 |
+| What is read of one answer from a JSON API, before `pick` and `fields` | `8MB` | [`connectors.http.maxResponseBytes`](/docs/reference/configuration#connectors) | 422 |
+| The `body` or the `query` of a call on a JSON API | 64 KB as JSON | Fixed | The deploy is refused |
+| The `body` or the `query` of a call, once a visitor's values are filled in | 256 KB as JSON | Fixed | 502 |
+| The path and query string of a call, once filled | 16 KB | Fixed | 400 |
+| Keys that `fields` names in one call | 200 | Fixed | The deploy is refused |
+| Fixed headers on a JSON API source | 20 | Fixed | The source is not saved |
 | Rows from the MCP tool `run_query` | 100 | Fixed | 422 |
 
 Answers served from the cache do not count against the runs per minute. To stay under the row and
-size limits, aggregate the query or add a `LIMIT`.
+size limits, aggregate the query or add a `LIMIT`. For a call on a JSON API, ask the API for less
+and narrow the answer with `pick` and `fields`. A call is one request: dropshelf follows no
+redirect.
 
 ## Names
 

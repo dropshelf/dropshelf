@@ -55,7 +55,9 @@ func askable(m *store.ListedQuery) bool {
 		// The source's row outlives a server whose document database was switched off.
 		return dockind.Ready()
 	}
-	return m.Source.Kind == sqlKind || connector.OwnAccessAllowed(&m.Query, &m.Source)
+	// A query that runs on its source's own credential under a grant, or on the asker's own
+	// connection where the source allows it.
+	return connector.TakesGrants(&m.Source) || connector.OwnAccessAllowed(&m.Query, &m.Source)
 }
 
 // ListedDropRepr is the drop a listed query belongs to, as much as tells one drop from another.
@@ -380,7 +382,9 @@ func (h *handlers) listedRepr(r *http.Request, m *store.ListedQuery, owners map[
 			out.Inputs = append(out.Inputs, p)
 		}
 	}
-	if src.Kind == sqlKind {
+	if connector.TakesGrants(src) {
+		// The source's own credential: nothing for the asker to connect.
+		out.Kind = src.Kind
 		return out, nil
 	}
 	if connector.BuiltIn(src) {

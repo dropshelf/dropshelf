@@ -127,7 +127,7 @@ export interface paths {
         put?: never;
         /**
          * Test a connector source
-         * @description Admin only. Signs in, reads the catalog afresh and counts the tables and views the role can read against those its grants together admit directly. A source that does not answer is ok false with the database's words in error, not an error response.
+         * @description Admin only. Signs in, reads the catalog afresh and counts the tables and views the role can read against those its grants together admit directly. A source that does not answer is ok false with the database's words in error, not an error response. For an API it sends one GET to the source's check path, or to the base address, with the credential, and answers the status and how long it took.
          */
         post: operations["testConnectorSource"];
         delete?: never;
@@ -589,7 +589,7 @@ export interface paths {
         };
         /**
          * What a source holds
-         * @description The tables and views the caller's scope admits directly, with columns and types, so a query can be written against real names. A table a scope admits only through a view is not listed. Never rows. 404 for a source the caller may not use.
+         * @description The tables and views the caller's scope admits directly, with columns and types, so a query can be written against real names. A table a scope admits only through a view is not listed. Never rows. For an API: its base address, the admin's note, a link to its documentation, and the methods and paths the caller's grants admit. 404 for a source the caller may not use.
          */
         get: operations["describeSource"];
         put?: never;
@@ -611,7 +611,7 @@ export interface paths {
         put?: never;
         /**
          * Try a query
-         * @description Runs one SELECT on a source the caller may use, checked as a deploy checks a query (the caller's scope, a view's tables read only through it, read-only, denied functions), at most 100 rows, never cached. :name placeholders take string values from params; viewer parameters are the caller's own. For writing a drop's queries before deploying them.
+         * @description Runs one SELECT on a source the caller may use, checked as a deploy checks a query (the caller's scope, a view's tables read only through it, read-only, denied functions), at most 100 rows, never cached. :name placeholders take string values from params; viewer parameters are the caller's own. For writing a drop's queries before deploying them. On an API it sends one call instead: a GET on a path the caller's grants cover, or a POST where a grant of the caller's covers it and serves new queries at once. The call is sent once, with the source's credential, and never cached.
          */
         post: operations["runQuery"];
         delete?: never;
@@ -1877,6 +1877,24 @@ export interface components {
             /** @description A version to open the preview of. Without it the link opens the drop's own address. */
             version?: number;
         };
+        CallRequest: {
+            /** @description The JSON body of a POST. */
+            body?: Record<string, never>;
+            /** @description The body once more, as indented JSON text with every number as written. */
+            bodyText?: string;
+            /** @description The keys kept of the answer, or of each item of a list. */
+            fields?: string[];
+            /** @enum {string} */
+            method: "GET" | "POST";
+            /** @description The path added to the source's base address. A {{name}} segment is filled from a parameter. */
+            path: string;
+            /** @description A dotted path into the answer; the rest is dropped. */
+            pick?: string;
+            /** @description The query string, as names and values. */
+            query?: Record<string, never>;
+            /** @description The query once more, as indented JSON text with every number as written. A browser rounds a number wider than 2^53. */
+            queryText?: string;
+        };
         CatalogRelation: {
             columns: {
                 /** @description The column. */
@@ -2037,7 +2055,7 @@ export interface components {
              * @description When it was connected.
              */
             createdAt: string;
-            /** @description postgres, snowflake, mcp or documents. */
+            /** @description postgres, snowflake, mcp, http or documents. */
             driver: string;
             grants: components["schemas"]["SourceGrant"][];
             /**
@@ -2047,7 +2065,7 @@ export interface components {
             grantsVersion: number;
             /** @description The source id. */
             id: string;
-            /** @description sql for a database, mcp for an MCP server, documents for the built-in source. */
+            /** @description sql for a database, mcp for an MCP server, http for an API, documents for the built-in source. */
             kind: string;
             /** Format: int64 */
             maxBytes: number;
@@ -2055,7 +2073,7 @@ export interface components {
             maxRows: number;
             /** @description The name queries files use. */
             name: string;
-            /** @description set, or env:NAME when the credential is read from the server's environment. Empty for an MCP server with no client secret. */
+            /** @description set, or env:NAME when the credential is read from the server's environment. Empty for an MCP server with no client secret, and for an API that asks for no sign-in. */
             secret: string;
             /** @description A duration such as 30s. */
             timeout: string;
@@ -2072,8 +2090,9 @@ export interface components {
             cacheDefault?: string;
             /** @description A duration. */
             cacheMin?: string;
+            /** @description The driver's fields. For http: baseUrl, auth (none, bearer, basic or header), user for basic, header for header, headers, private, rootCert, checkPath, note and docs. */
             config?: Record<string, never>;
-            /** @description postgres or snowflake. */
+            /** @description postgres, snowflake, mcp or http. */
             driver?: string;
             grants?: components["schemas"]["SourceGrant"][];
             /**
@@ -2087,7 +2106,7 @@ export interface components {
             maxRows?: number;
             /** @description Lower-case letters, digits, _ and -. */
             name?: string;
-            /** @description The credential, or ${DROPSHELF_CONNECTOR_NAME}. */
+            /** @description The credential, or ${DROPSHELF_CONNECTOR_NAME}. An API's credential is typed: it takes no reference. Changing where an API's credential is sent, or a source's driver, needs the credential typed again. */
             secret?: string;
             /** @description A duration. */
             timeout?: string;
@@ -2095,13 +2114,17 @@ export interface components {
         ConnectorTest: {
             /** @description How many of them the grants together admit directly. */
             covered?: number;
-            /** @description The database's words when ok is false. */
+            /** @description The source's words when ok is false. */
             error: string;
             ok: boolean;
             /** @description Tables and views the role can read. */
             relations?: number;
             /** @description The role can read more than the grants admit, and no grant is everything; the role is the hard limit. */
             roleWider?: boolean;
+            /** @description For an API: the status it answered the check with. */
+            status?: number;
+            /** @description For an API: how long the answer took, in milliseconds. */
+            tookMs?: number;
             /** @description For an MCP server: every tool it offers, read with your own connection. The counts below are for a database. */
             tools?: components["schemas"]["SourceTool"][];
         };
@@ -2331,6 +2354,8 @@ export interface components {
             listing?: components["schemas"]["QueryListing"];
             name: string;
             reason: string;
+            /** @description For a query on an API: the request it sends. */
+            request?: components["schemas"]["CallRequest"];
             runs7d: components["schemas"]["QueryStats"];
             source: string;
             /** @enum {string} */
@@ -2472,6 +2497,13 @@ export interface components {
                 connectors: {
                     /** @description Whether a drop may read company data through connector sources: a deploy may carry _dropshelf/queries.yaml and drop hosts serve /_dropshelf/connect. Off means the queries file is refused and the routes answer 404. */
                     enabled: boolean;
+                    /** @description The instance's rules for sources that are APIs. Left out with connectors off. */
+                    http?: {
+                        /** @description Whether an API source's base address may be http://, with no TLS. */
+                        allowHttp?: boolean;
+                        /** @description Whether an API source may be marked as on the private network. */
+                        allowPrivate?: boolean;
+                    };
                     /** @description Whether a query that a drop lists can be found and asked by members' agents. Left out when they cannot, which is always so with connectors off. */
                     listedQueries?: boolean;
                 };
@@ -2543,10 +2575,10 @@ export interface components {
             /** @description The parameters an ask may pass. One with a default may be left out. */
             inputs: components["schemas"]["ListedQueryInput"][];
             /**
-             * @description sql for a statement on a database, mcp for a call on an MCP server, documents for a read of the drop's own documents.
+             * @description sql for a statement on a database, mcp for a call on an MCP server, documents for a read of the drop's own documents, http for a call on an API.
              * @enum {string}
              */
-            kind: "sql" | "mcp" | "documents";
+            kind: "sql" | "mcp" | "documents" | "http";
             /** @description The query's name within its drop. */
             query: string;
             /** @description The source it reads. */
@@ -2638,20 +2670,26 @@ export interface components {
              * @enum {string}
              */
             auth?: "oauth" | "token" | "none";
+            /** @description For an API: the address every call's path is added to. */
+            baseUrl?: string;
             /** @description How long an answer is cached when the query names no cache, such as 15m. */
             cacheDefault: string;
             /** @description The shortest cache a query may ask for; a deploy refuses a shorter one. */
             cacheMin: string;
             /** @description For an MCP server: whether you are connected to it, or true when it asks nobody to sign in. A query that calls its tools runs with your own connection. */
             connected?: boolean;
+            /** @description For an API: a link to its documentation. */
+            docs?: string;
             driver: string;
             /** @description The grants that name you, with the rules a query of yours runs under; empty for an admin no grant names. */
             grants: components["schemas"]["SourceGrant"][];
-            /** @description sql for a database, mcp for an MCP server. */
+            /** @description sql for a database, mcp for an MCP server, http for an API. */
             kind: string;
             /** @description The most rows an answer may have; a query answering more is refused, never cut. */
             maxRows: number;
             name: string;
+            /** @description For an API: what the admin wrote for whoever writes its calls. */
+            note?: string;
             scope: components["schemas"]["Scope"];
             /** @description For an MCP server whose allow is listed: the tools a query may call. */
             tools?: string[];
@@ -2866,7 +2904,7 @@ export interface components {
              * @description When it was read.
              */
             fetchedAt: string;
-            /** @description For a tool call: what the tool returned. A statement answers columns and rows. */
+            /** @description For a tool call: what the tool returned. For a call on an API: its answer, after pick and fields. A statement answers columns and rows. */
             result?: unknown;
             rows?: unknown[][];
         };
@@ -2896,6 +2934,8 @@ export interface components {
             priorState?: string;
             /** @description An admin's reason, or why it was blocked. */
             reason: string;
+            /** @description For a query on an API: the request it sends. */
+            request?: components["schemas"]["CallRequest"];
             source: {
                 id: string;
                 name: string;
@@ -2965,11 +3005,19 @@ export interface components {
             all: boolean;
             scope?: components["schemas"]["ScopeEntry"][];
         };
+        /** @description One thing a grant admits: a schema or a table on a database, or a method and a path pattern on an API. */
         ScopeEntry: {
             /** @description Snowflake only. */
             database?: string;
-            /** @description A schema; alone, everything in it. */
-            schema: string;
+            /**
+             * @description On an API: the method a call may use.
+             * @enum {string}
+             */
+            method?: "GET" | "POST";
+            /** @description On an API: the paths a call may name, as a pattern. * stands for one segment, and ** at the end for everything below. */
+            path?: string;
+            /** @description On a database: a schema; alone, everything in it. */
+            schema?: string;
             /** @description One table or view in the schema. */
             table?: string;
         };
@@ -5471,17 +5519,25 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description The scope's catalog, or for an MCP server its tools. */
+            /** @description The scope's catalog, for an MCP server its tools, or for an API what the caller may call. */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": {
+                        /** @description For an API: the address every call's path is added to. */
+                        baseUrl?: string;
+                        /** @description For an API: a link to its documentation. */
+                        docs?: string;
                         driver: string;
                         kind?: string;
                         name: string;
+                        /** @description For an API: what the admin wrote for whoever writes its calls. */
+                        note?: string;
                         relations?: components["schemas"]["CatalogRelation"][];
+                        /** @description For an API: the methods and paths your grants admit. */
+                        scope?: components["schemas"]["Scope"];
                         /** @description For an MCP server: the tools a query may call, with their argument schemas, read with your own connection. */
                         tools?: components["schemas"]["SourceTool"][];
                     };
@@ -5544,16 +5600,31 @@ export interface operations {
             };
             cookie?: never;
         };
-        /** @description The statement, or for an MCP server the tool and its args. */
+        /** @description The statement, for an MCP server the tool and its args, or for an API the call. */
         requestBody: {
             content: {
                 "application/json": {
                     /** @description The tool's arguments. */
                     args?: Record<string, never>;
-                    /** @description Values for its placeholders. */
+                    /** @description For an API: the JSON body of a POST. */
+                    body?: Record<string, never>;
+                    /** @description For an API: the keys to keep of the answer, or of each item of a list. */
+                    fields?: string[];
+                    /**
+                     * @description For an API: the call's method; GET when omitted.
+                     * @enum {string}
+                     */
+                    method?: "GET" | "POST";
+                    /** @description For a statement: values for its placeholders. A call on an API takes none: its values are written out in path, query and body. */
                     params?: {
                         [key: string]: string;
                     };
+                    /** @description For an API: the call's path, added to the source's base address. */
+                    path?: string;
+                    /** @description For an API: a dotted path into the answer, such as data.items; the rest is dropped. */
+                    pick?: string;
+                    /** @description For an API: the call's query string, as names and values. A list repeats the name. */
+                    query?: Record<string, never>;
                     /** @description One SELECT in the source's dialect. */
                     sql?: string;
                     /** @description For an MCP server: one of the tools the source allows. It runs once with your own connection. */
@@ -5571,7 +5642,7 @@ export interface operations {
                     "application/json": components["schemas"]["QueryAnswer"];
                 };
             };
-            /** @description The statement was refused, or a parameter is missing; the detail says why. */
+            /** @description The statement or the call was refused, or a parameter is missing; the detail says why. */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -5616,7 +5687,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description The source failed; the detail is the database's message. */
+            /** @description The source failed; the detail is the database's message. For an API, code says which way (credential_refused, upstream_refused, upstream_redirect, upstream_failed, not_json or address_refused) and the detail ends with what the API said, when it said anything; source_failed is a pick that found nothing in the answer. */
             502: {
                 headers: {
                     [name: string]: unknown;

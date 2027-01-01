@@ -3,6 +3,7 @@ package connector
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/url"
 	"time"
 
@@ -80,6 +81,12 @@ func Served(ctx context.Context, st store.Store, in ServedInput) (*ServedQuery, 
 		out.State, out.Reason = a.State, a.Reason
 	case !errors.Is(err, store.ErrNotFound):
 		return nil, err
+	}
+	// A query its grant no longer admits runs for nobody, whatever its state says: the re-check
+	// that writes the state comes after the grant's change, and may fail. This is said only by a
+	// kind that can tell from the source as it stands.
+	if out.State != store.QueryDenied && !StillCovers(q, src) {
+		out.State, out.Reason = store.QueryBlocked, ""
 	}
 	if !SignsMembersIn(src) {
 		return out, nil
@@ -165,12 +172,94 @@ const (
 	FailedTool
 	FailedNotConnected
 	FailedNeedsReauth
+	// FailedUpstream is an API that did not answer a call with a result, an *UpstreamError: its
+	// Code says which way.
+	FailedUpstream
 )
+
+// The ways an API fails a call, as an UpstreamError's Code.
+const (
+	UpstreamCredentialRefused = "credential_refused"
+	UpstreamRateLimited       = "rate_limited"
+	UpstreamRefused           = "refused"
+	UpstreamFailed            = "failed"
+	UpstreamRedirect          = "redirect"
+	UpstreamNotJSON           = "not_json"
+	UpstreamAddress           = "address"
+)
+
+// UpstreamError is an answer an API gave that is not a result, or no answer at all. Status is the
+// HTTP status, 0 when there was none. Retry is how long the API asked a caller to wait. Detail is
+// the start of what the API said, which is for the person trying a call and never for a page's
+// visitors, so it is no part of the error's own text.
+type UpstreamError struct {
+	Code   string
+	Status int
+	Retry  time.Duration
+	Detail string
+	// Cause is why no answer came, where that is known: the address and the rule that refused it,
+	// a certificate this server does not trust, a name that was not found. Like Detail it is for
+	// whoever tests the source or tries a call, who can act on it, and never for a page's visitors:
+	// it can name an address inside the network.
+	Cause string
+}
+
+// Told is an upstream failure as anyone who may open the drop is told it: the HTTP status to answer
+// with, a code a page can branch on, a title and a sentence, and how long to wait when the API
+// asked for a wait. It says which way the API failed and the status it gave, never the API's own
+// words, which can name what it holds.
+func (e *UpstreamError) Told(source string) (status int, code, title, detail string, retry time.Duration) {
+	api := "The API behind source " + source
+	switch e.Code {
+	case UpstreamCredentialRefused:
+		return 502, "credential_refused", "Source failed", fmt.Sprintf("%s refused the source's credential (%d). An admin renews it.", api, e.Status), 0
+	case UpstreamRateLimited:
+		wait := e.Retry
+		if wait <= 0 {
+			wait = BusyRetryAfter
+		}
+		return 503, "upstream_busy", "Source busy", api + " is answering as many calls as it will for now. Try again shortly.", wait
+	case UpstreamRefused:
+		return 502, "upstream_refused", "Source failed", fmt.Sprintf("%s refused the call (%d).", api, e.Status), 0
+	case UpstreamRedirect:
+		return 502, "upstream_redirect", "Source failed", fmt.Sprintf("%s answered with a redirect (%d), and a redirect is not followed.", api, e.Status), 0
+	case UpstreamNotJSON:
+		return 502, "not_json", "Source failed", api + " gave an answer that is not JSON.", 0
+	case UpstreamAddress:
+		return 502, "address_refused", "Source failed", fmt.Sprintf("Source %s's address is not one this server may call. An admin changes it.", source), 0
+	}
+	if e.Status != 0 {
+		return 502, "upstream_failed", "Source failed", fmt.Sprintf("%s failed (%d).", api, e.Status), 0
+	}
+	return 502, "upstream_failed", "Source failed", api + " could not be reached.", 0
+}
+
+func (e *UpstreamError) Error() string {
+	switch e.Code {
+	case UpstreamCredentialRefused:
+		return fmt.Sprintf("the API refused the source's credential (%d)", e.Status)
+	case UpstreamRateLimited:
+		return "the API is answering as many calls as it will for now (429)"
+	case UpstreamRefused:
+		return fmt.Sprintf("the API refused the call (%d)", e.Status)
+	case UpstreamRedirect:
+		return fmt.Sprintf("the API answered with a redirect (%d), and a redirect is not followed", e.Status)
+	case UpstreamNotJSON:
+		return "the API's answer was not JSON"
+	case UpstreamAddress:
+		return "the source's address is not one this server may call"
+	}
+	if e.Status != 0 {
+		return fmt.Sprintf("the API failed (%d)", e.Status)
+	}
+	return "the API could not be reached"
+}
 
 // FailureOf reads a run's error. An error that is several of these is the first of them.
 func FailureOf(err error) Failure {
 	var limited *RateLimitError
 	var se *SourceError
+	var ue *UpstreamError
 	switch {
 	case errors.As(err, &limited):
 		return FailedRateLimited
@@ -192,6 +281,8 @@ func FailureOf(err error) Failure {
 		return FailedNotConnected
 	case errors.Is(err, ErrNeedsReauth):
 		return FailedNeedsReauth
+	case errors.As(err, &ue):
+		return FailedUpstream
 	}
 	return FailedOther
 }

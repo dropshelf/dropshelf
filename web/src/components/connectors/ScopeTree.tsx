@@ -42,7 +42,7 @@ function ChangedWord() {
  */
 export default function ScopeTree({ label, catalog, entries, saved, onChange }: { label: string; catalog: CatalogRelation[]; entries: ScopeEntry[]; saved?: ScopeEntry[]; onChange: (e: ScopeEntry[]) => void }) {
   const [filter, setFilter] = useState('')
-  const [open, setOpen] = useState<Set<string>>(() => new Set(entries.map((e) => schemaKey(e.database, e.schema))))
+  const [open, setOpen] = useState<Set<string>>(() => new Set(entries.map((e) => schemaKey(e.database, e.schema ?? ''))))
   const [more, setMore] = useState<Set<string>>(new Set())
   const [split, setSplit] = useState('')
 
@@ -175,7 +175,7 @@ export default function ScopeTree({ label, catalog, entries, saved, onChange }: 
         {missing.length > 0 && (
           <div className="border-t border-line py-1">
             {missing.map((e) => {
-              const name = e.table ? `${e.schema}.${e.table}` : e.schema
+              const name = e.table ? `${e.schema}.${e.table}` : (e.schema ?? '')
               return (
                 <div key={name} className="flex items-start gap-2 px-2 py-1 text-xs text-text-muted">
                   <Checkbox label={name} hideLabel checked onCheckedChange={() => onChange(entries.filter((x) => x !== e))} />

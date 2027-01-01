@@ -132,7 +132,7 @@ test.describe.serial('the demo drops', () => {
     await expect(page.getByRole('link', { name: /Platform guide/ })).toHaveAttribute('href', baseURL + '/docs/platform.md')
     await expect(page.getByRole('link', { name: /Agents guide/ })).toHaveAttribute('href', baseURL + '/docs/agents.md')
     const cards = page.getByRole('region', { name: 'Demos' }).getByRole('link')
-    await expect(cards).toHaveCount(12)
+    await expect(cards).toHaveCount(13)
     await page.getByRole('searchbox', { name: 'Find a demo' }).fill('photo')
     await expect(cards).toHaveCount(1)
     await expect(cards).toHaveAttribute('href', baseURL + '/drops/demo-photo-wall')

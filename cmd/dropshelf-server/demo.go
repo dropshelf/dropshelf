@@ -24,6 +24,7 @@ import (
 	"github.com/dropshelf/dropshelf/internal/config"
 	"github.com/dropshelf/dropshelf/internal/connector"
 	"github.com/dropshelf/dropshelf/internal/connector/dockind"
+	"github.com/dropshelf/dropshelf/internal/connector/httpkind"
 	"github.com/dropshelf/dropshelf/internal/connector/mcpkind"
 	"github.com/dropshelf/dropshelf/internal/deploy"
 	"github.com/dropshelf/dropshelf/internal/obs"
@@ -45,11 +46,16 @@ import (
 const usageDemo = `usage: dropshelf-server demo install [--again] [--config path] [--json]
        --again installs missing demos and repairs links between them
        dropshelf-server demo mcp-server [--addr :8090] [--base url] [--users a,b]
-       serves a demo MCP server for the development stack`
+       serves a demo MCP server for the development stack
+       dropshelf-server demo api-server [--addr :8091] [--token t]
+       serves a demo JSON API for the development stack`
 
 func demoCommand(args []string, stdout, stderr io.Writer) int {
 	if len(args) >= 2 && args[1] == "mcp-server" {
 		return demoMCPCommand(args[2:], stdout, stderr)
+	}
+	if len(args) >= 2 && args[1] == "api-server" {
+		return demoAPICommand(args[2:], stdout, stderr)
 	}
 	if len(args) < 2 || args[1] != "install" {
 		_, _ = fmt.Fprintln(stderr, usageDemo)
@@ -132,6 +138,7 @@ func demoCommand(args []string, stdout, stderr io.Writer) int {
 		// instance's connectors.mcp.allowHTTP, and its tools are read when its calls deploy.
 		mcpkind.Setup(mcpkind.Options{Client: &mcpkind.Client{Store: st, Sealer: rt.Sealer(), Now: time.Now, AllowHTTP: cfg.Connectors.MCP.AllowHTTP},
 			PublicURL: cfg.Server.PublicBaseURL, AllowHTTP: cfg.Connectors.MCP.AllowHTTP})
+		httpkind.Setup(server.HTTPKindOptions(cfg, rt.Sealer()))
 		dockind.Setup(dockind.Options{Docs: server.DocsStore(cfg, st), Users: st.Users()})
 		svc.Queries = server.ConnectorChecker(st, rt)
 		if err := server.EnsureDocsSource(ctx, cfg, st, time.Now(), log); err != nil {
@@ -342,7 +349,7 @@ func (d *demoInstaller) plan(ctx context.Context, owner string, dm demos.Demo) (
 		return nil, "drop database not enabled", nil
 	case dm.NeedsAssets && !d.cfg.Platform.Assets.Enabled:
 		return nil, "uploaded assets not enabled", nil
-	case (dm.NeedsConnectors || dm.NeedsTracker) && !d.cfg.Connectors.Enabled:
+	case (dm.NeedsConnectors || dm.NeedsTracker || dm.NeedsAPI) && !d.cfg.Connectors.Enabled:
 		return nil, "connectors not enabled", nil
 	}
 	var source, missing string
@@ -351,6 +358,8 @@ func (d *demoInstaller) plan(ctx context.Context, owner string, dm demos.Demo) (
 		source, missing = demoSource, "no demo warehouse: set "+demoWarehouseEnv+" and "+demoSecretEnv
 	case dm.NeedsTracker && os.Getenv(demoTrackerEnv) == "":
 		source, missing = demoTrackerSource, "no demo tracker: set "+demoTrackerEnv
+	case dm.NeedsAPI && os.Getenv(demoAPIEnv) == "":
+		source, missing = demoAPISource, "no demo API: set "+demoAPIEnv
 	}
 	if source != "" {
 		_, err := d.st.Connectors().GetSourceByName(ctx, source)
@@ -408,6 +417,11 @@ func (d *demoInstaller) deploy(ctx context.Context, p auth.Principal, dm demos.D
 	}
 	if dm.NeedsTracker {
 		if err := d.ensureTracker(ctx); err != nil {
+			return nil, err
+		}
+	}
+	if dm.NeedsAPI {
+		if err := d.ensureAPI(ctx); err != nil {
 			return nil, err
 		}
 	}
@@ -592,5 +606,36 @@ func (d *demoInstaller) ensureTracker(ctx context.Context) error {
 	}
 	_, err = d.admin.CreateSource(ctx, admin.Actor{Kind: obs.ActorOperator, Source: obs.SourceCLI, Host: d.host}, admin.SourceInput{
 		Name: demoTrackerSource, Driver: mcpkind.Driver, Config: cfg})
+	return err
+}
+
+// The status demo's API: the address of demo api-server, a JSON API behind one bearer token, which
+// the source holds sealed.
+const (
+	demoAPIEnv    = "DROPSHELF_DEMO_API_URL"
+	demoAPISource = "demo-api"
+)
+
+// ensureAPI registers the demo API as a source with its token and one grant, for everyone, on the
+// two paths the status demo reads, unless a source of that name is there already. The API's other
+// paths stay out of the grant: who is on call is not for a status page. The token sealed is the one
+// demo api-server takes by default; for an API started with another, an admin replaces it on the
+// source's Connection tab.
+func (d *demoInstaller) ensureAPI(ctx context.Context) error {
+	if _, err := d.st.Connectors().GetSourceByName(ctx, demoAPISource); err == nil {
+		return nil
+	} else if !errors.Is(err, store.ErrNotFound) {
+		return err
+	}
+	cfg, err := json.Marshal(map[string]any{"baseUrl": strings.TrimSuffix(os.Getenv(demoAPIEnv), "/"), "auth": httpkind.AuthBearer, "private": true,
+		"checkPath": "/v1/services", "note": "The status of Bayview's services and their incidents. Demo data."})
+	if err != nil {
+		return err
+	}
+	token := demoAPIToken
+	_, err = d.admin.CreateSource(ctx, admin.Actor{Kind: obs.ActorOperator, Source: obs.SourceCLI, Host: d.host}, admin.SourceInput{
+		Name: demoAPISource, Driver: httpkind.Driver, Config: cfg, Secret: &token,
+		Grants: []store.SourceGrant{{Kind: store.GrantEveryone, Scope: []store.ScopeEntry{
+			{Method: connector.MethodGet, Path: "/v1/services"}, {Method: connector.MethodGet, Path: "/v1/services/*/incidents"}}}}})
 	return err
 }

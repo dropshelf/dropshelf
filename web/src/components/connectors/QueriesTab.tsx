@@ -7,7 +7,7 @@ import { BatchStopped, useMe } from '../../api/queries'
 import type { GrantRef, QueryApproval, QueryFilters, QueryStateName } from '../../api/types'
 import { useDebounced } from '../../hooks/useDebounced'
 import { relative } from '../../lib/expiry'
-import { bindingCell, bindingSentence, kindWord, plural, queryKey, refKey, rowKeys, runsWith, sortGrants } from '../../lib/connectors'
+import { bindingCell, bindingSentence, callOf, callWords, kindWord, plural, queryKey, refKey, rowKeys, runsWith, sortGrants } from '../../lib/connectors'
 import { grantKindUI } from '../../lib/extend'
 import Button from '../ui/Button'
 import Checkbox from '../ui/Checkbox'
@@ -105,13 +105,13 @@ export default function QueriesTab({ fixed }: { fixed?: string }) {
     pending: counted.reduce((n, s) => n + (s.usage?.waiting ?? 0), 0),
     blocked: counted.reduce((n, s) => n + (s.usage?.blocked ?? 0), 0),
   }
-  const kindOf = (q: QueryApproval) => (q.docs ? 'documents' : (sources.data?.find((s) => s.id === q.source.id)?.kind ?? (q.tool ? 'mcp' : 'sql')))
-  // Grants are a database's: an MCP server's own page has nothing to run under.
-  // Nor has a kind the app does not know: only a database takes grants (takesGrants in lib/connectors).
+  const kindOf = (q: QueryApproval) => (q.docs ? 'documents' : (sources.data?.find((s) => s.id === q.source.id)?.kind ?? (q.tool ? 'mcp' : callOf(q) ? 'http' : 'sql')))
+  // Grants are a database's and an API's: an MCP server's own page has nothing to run under.
+  // Nor has a kind the app does not know (takesGrants in lib/connectors).
   // The kind is compared here as a string, since a helper call on the source keeps the compiler
   // from proving the memo below unchanged.
   const fixedKind: string | undefined = source?.kind
-  const noGrants = !!fixed && !!fixedKind && fixedKind !== 'sql'
+  const noGrants = !!fixed && !!fixedKind && fixedKind !== 'sql' && fixedKind !== 'http'
 
   const bindings = useMemo(() => {
     if (source) return [...sortGrants(source.grants).map((g) => ({ kind: g.kind, value: g.value }) as GrantRef), { kind: 'role' } as GrantRef]
@@ -242,6 +242,7 @@ export default function QueriesTab({ fixed }: { fixed?: string }) {
                 const k = queryKey(q)
                 const why = q.state === 'blocked' || q.state === 'denied' ? q.reason : ''
                 const kind = kindOf(q)
+                const call = callOf(q)
                 const role = q.boundTo.some((r) => r.kind === 'role')
                 const access = q.tool ? runsWith(sources.data?.find((s) => s.id === q.source.id)) : null
                 const under = q.docs ? 'Runs for whoever may open the drop' : access ? `Runs with ${access.sentence}` : role ? "Runs with the role's full access" : `Runs under ${bindingSentence(q.boundTo)}`
@@ -262,6 +263,11 @@ export default function QueriesTab({ fixed }: { fixed?: string }) {
                         {q.tool && (
                           <>
                             , calls <span className="font-mono">{q.tool}</span>
+                          </>
+                        )}
+                        {call && (
+                          <>
+                            , <span className="font-mono">{callWords(call)}</span>
                           </>
                         )}
                       </span>

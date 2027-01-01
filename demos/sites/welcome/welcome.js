@@ -72,6 +72,13 @@ const items = [
     'MCP engineering kanban workload',
   ],
   [
+    'status',
+    'Service status',
+    'See which services are up and read their incidents.',
+    'Data',
+    'HTTP API JSON status incidents uptime',
+  ],
+  [
     'quiz',
     'Road trip USA',
     'Play six rounds of US trivia with your team.',
@@ -108,6 +115,7 @@ const tours = [
     steps: [
       ['year', 'Explore the audience chart and compare states.'],
       ['issues', 'Switch from the sample board to the MCP tracker.'],
+      ['status', 'Select TV pairing and read its incidents.'],
       ['signups', 'Compare seven days with the previous week.'],
       ['deploys', 'Switch from v1 to v2 to see the change request in action.'],
     ],
@@ -280,8 +288,8 @@ async function kit() {
   $('kitText').textContent = description
   $('download').href = starter(id)
   $('note').textContent =
-    id === 'signups' || id === 'issues'
-      ? 'The ZIP requires access to the ' + (id === 'signups' ? 'demo warehouse' : 'demo tracker') + ' connector.'
+    id === 'signups' || id === 'issues' || id === 'status'
+      ? 'The ZIP requires access to the ' + (id === 'signups' ? 'demo warehouse' : id === 'issues' ? 'demo tracker' : 'demo API') + ' connector.'
       : 'The ZIP contains the site and sample content. Visitor data stays here.'
   const all = await prompts
   if (id !== $('template').value) return

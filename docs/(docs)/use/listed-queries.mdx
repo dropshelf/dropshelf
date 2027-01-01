@@ -190,15 +190,18 @@ as "Signups per day and channel", and "quality" finds one described as "High-qua
 too common to search by, such as "the" and "of", are left out, and the first 16 of the rest are
 searched by.
 
-An ask runs as the page's own call does. A query on a database runs under the access of the member
-who published it, so every asker gets the figures the page shows. A query on an MCP server runs with
-the asker's own connection to that server. An asker who is not connected is told where to connect.
+An ask runs as the page's own call does. A query on a database or a JSON API runs under the
+access of the member who published it, so every asker gets the figures the page shows. A query on
+an MCP server runs with the asker's own connection to that server. An asker who is not connected is told where to connect.
 A query on the drop's own documents reads them for any asker who can open the drop. A match for
 such a query names its collection, which the asker may also read through the drop.
 
 The drop's page is not touched: listing a query changes nothing for its visitors.
 
 ## What an ask can call
+
+A listed query on a JSON API is a `GET`. Publishing refuses a listed `POST`, because nothing about a
+`POST` says that it only reads.
 
 A listed query on an MCP server may call only a tool that says of itself that it only reads.
 Publishing refuses a listed query whose tool does not say so.
@@ -221,9 +224,9 @@ An answer to an agent is kept small. What happens to a large one depends on what
 | Answer | What the agent gets |
 | --- | --- |
 | Rows from a database or from the drop's documents | At most 200 rows and at most 64 KB. `leftOut.rows` counts the rows left out. |
-| A list from a tool | Whole items up to 64 KB. `leftOut.items` counts the items left out. |
-| Text from a tool | The first 64 KB, cut between characters. `leftOut.bytes` counts the bytes left out. |
-| Anything else from a tool, over 64 KB | No part of it. The ask fails with the code `too_large` and asks for narrower inputs. |
+| A list from a tool or an API | Whole items up to 64 KB. `leftOut.items` counts the items left out. |
+| Text from a tool or an API | The first 64 KB, cut between characters. `leftOut.bytes` counts the bytes left out. |
+| Anything else from a tool or an API, over 64 KB | No part of it. The ask fails with the code `too_large` and asks for narrower inputs. |
 
 Every answer has `complete`. It is `false` when the answer was cut, so the agent does not add up a
 partial result. A cut answer also has `hint`, which names the parameters the query takes, or says
@@ -246,7 +249,7 @@ seven days.
 To see the query itself, select it. The opened entry also counts the asks that stopped because the
 asker was not connected to the query's MCP server.
 
-A listed query is also marked **Listed** where its data is. A query on a database or an MCP server
+A listed query is also marked **Listed** where its data is. A query on a database, an MCP server or a JSON API
 is under **Connected sources**. A query on the drop's own documents is under its collection in
 **Saved data**.
 

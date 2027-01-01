@@ -213,3 +213,52 @@ func TestABindingFollowsTheGrant(t *testing.T) {
 	require.False(t, BoundGrantsExist(bound, []store.SourceGrant{{ID: "G2", Kind: kari.Kind, Value: kari.Value, All: true}}), "another grant for kari is another grant")
 	require.False(t, BoundGrantsExist([]store.GrantRef{{Kind: kari.Kind, Value: kari.Value}}, []store.SourceGrant{kari}), "a binding with no id names no grant")
 }
+
+// "Everything" on an API is every GET, so what a grant names beyond that is still said: someone
+// with one grant for everything and another that names a POST holds both.
+func TestScopeForKeepsWhatEverythingDoesNotAdmit(t *testing.T) {
+	grants := []store.SourceGrant{
+		{Kind: store.GrantEveryone, All: true},
+		{Kind: store.GrantEmail, Value: "kari@example.com", Scope: []store.ScopeEntry{{Method: "POST", Path: "/search"}, {Method: "GET", Path: "/items"}}},
+		{Kind: store.GrantEmail, Value: "ola@example.com", Scope: []store.ScopeEntry{{Method: "POST", Path: "/other"}}},
+	}
+	s, ok := ScopeFor(Who{Email: "kari@example.com"}, grants)
+	require.True(t, ok)
+	require.True(t, s.All)
+	require.Equal(t, []store.ScopeEntry{{Method: "POST", Path: "/search"}}, s.Entries, "the GET is within everything; the POST is not")
+
+	s, _ = ScopeFor(Who{Email: "per@example.com"}, grants)
+	require.True(t, s.All)
+	require.Empty(t, s.Entries)
+
+	// An admin may bind any grant, so theirs is every grant's.
+	s, ok = ScopeFor(Who{Admin: true}, grants)
+	require.True(t, ok)
+	require.True(t, s.All)
+	require.ElementsMatch(t, []store.ScopeEntry{{Method: "POST", Path: "/search"}, {Method: "POST", Path: "/other"}}, s.Entries)
+
+	// A database's entries are all within everything.
+	s, _ = ScopeFor(Who{Email: "kari@example.com"}, []store.SourceGrant{{Kind: store.GrantEveryone, All: true}, {Kind: store.GrantEmail, Value: "kari@example.com", Scope: []store.ScopeEntry{{Schema: "sales"}}}})
+	require.True(t, s.All)
+	require.Empty(t, s.Entries)
+}
+
+// The codes a page branches on are part of what is released: each way an API fails has its own.
+func TestUpstreamCodesAreStable(t *testing.T) {
+	for code, want := range map[string]struct {
+		status int
+		told   string
+	}{
+		UpstreamCredentialRefused: {502, "credential_refused"},
+		UpstreamRateLimited:       {503, "upstream_busy"},
+		UpstreamRefused:           {502, "upstream_refused"},
+		UpstreamRedirect:          {502, "upstream_redirect"},
+		UpstreamNotJSON:           {502, "not_json"},
+		UpstreamAddress:           {502, "address_refused"},
+		UpstreamFailed:            {502, "upstream_failed"},
+	} {
+		status, told, _, _, _ := (&UpstreamError{Code: code, Status: 418}).Told("api")
+		require.Equal(t, want.status, status, code)
+		require.Equal(t, want.told, told, code)
+	}
+}

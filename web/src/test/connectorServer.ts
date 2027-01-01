@@ -57,6 +57,25 @@ export function mcpSource(over: Partial<ConnectorSource> = {}, config: Record<st
   })
 }
 
+/** github is an API behind a bearer token, with one grant for everyone and one that names paths. */
+export function httpSource(over: Partial<ConnectorSource> = {}, config: Record<string, unknown> = {}): ConnectorSource {
+  return salesSource({
+    id: 'API1',
+    name: 'github',
+    kind: 'http',
+    driver: 'http',
+    config: { baseUrl: 'https://api.github.com', auth: 'bearer', note: 'Issues and pull requests.', docs: 'https://docs.github.com/rest', ...config } as unknown as ConnectorSource['config'],
+    secret: 'set',
+    grants: [
+      { id: 'H1', kind: 'everyone', value: '', all: true, policy: 'open', visibility: 'any' },
+      { id: 'H2', kind: 'email', value: 'kari@example.com', all: false, scope: [{ method: 'GET', path: '/repos/acme/*/issues' }, { method: 'POST', path: '/search' }], policy: 'open', visibility: 'any' },
+    ],
+    grantsVersion: 2,
+    usage: { grants: 2, drops: 1, waiting: 0, errorsDay: 0, grantQueries: [{ id: 'H1', kind: 'everyone', queries: 1 }, { id: 'H2', kind: 'email', value: 'kari@example.com', queries: 0 }] },
+    ...over,
+  })
+}
+
 export const members: SourceMember[] = [
   { id: 'K', name: 'Kari Nordmann', email: 'kari@example.com', state: 'connected', connectedAt: '2026-11-02T10:00:00Z' },
   { id: 'O', name: 'Ola Hansen', email: 'ola@example.com', state: 'needs_reauth', connectedAt: '2026-10-20T10:00:00Z', lastError: 'The sign-in ran out.' },
@@ -112,7 +131,11 @@ type Options = {
   restricted?: string[]
   /** listingRefused makes the server refuse a change to a listing's denial. */
   listingRefused?: boolean
-  test?: { ok: boolean; error?: string; relations?: number; covered?: number; roleWider?: boolean }
+  test?: { ok: boolean; error?: string; relations?: number; covered?: number; roleWider?: boolean; status?: number; tookMs?: number }
+  /** http is what the instance lets an API source set; an instance that says nothing forbids nothing here. */
+  http?: { allowHttp?: boolean; allowPrivate?: boolean }
+  /** refuse makes the next save of a source answer 400 with this sentence. */
+  refuse?: string
   /** members answers an MCP server's Members tab. */
   members?: SourceMember[]
   /** tools is what an MCP server offers; null answers that the admin is not connected. */
@@ -136,8 +159,9 @@ export function connectorServer(opts: Options = {}) {
     queries: opts.queries ?? [approval()],
     conflict: opts.conflict ?? false,
     restricted: opts.restricted,
+    refuse: opts.refuse,
   }
-  const inst = { ...instance, platform: { ...instance.platform, connectors: { enabled: opts.enabled ?? true } } }
+  const inst = { ...instance, platform: { ...instance.platform, connectors: { enabled: opts.enabled ?? true, http: opts.http ?? { allowPrivate: true } } } }
   vi.stubGlobal(
     'fetch',
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -156,13 +180,18 @@ export function connectorServer(opts: Options = {}) {
       if (path === '/api/v1/admin/connectors' && method === 'POST') {
         const b = body as ConnectorSourceInput
         if (state.sources.some((s) => s.name === b.name)) return problem(409, 'Name taken', 'Another source has that name.')
-        const created = salesSource({ id: `SRC${state.sources.length + 1}`, name: b.name ?? '', driver: b.driver ?? 'postgres', config: (b.config ?? {}) as ConnectorSource['config'], grants: [], grantsVersion: 0, usage: undefined })
+        if (state.refuse) {
+          const why = state.refuse
+          state.refuse = undefined
+          return problem(400, 'Invalid body', why)
+        }
+        const created = salesSource({ id: `SRC${state.sources.length + 1}`, name: b.name ?? '', kind: b.driver === 'http' ? 'http' : b.driver === 'mcp' ? 'mcp' : 'sql', driver: b.driver ?? 'postgres', config: (b.config ?? {}) as ConnectorSource['config'], grants: [], grantsVersion: 0, usage: undefined })
         state.sources = [...state.sources, { ...created, usage: { grants: 0, drops: 0, waiting: 0, errorsDay: 0, grantQueries: [] } }]
         return json(created, 201)
       }
       if (path === '/api/v1/admin/connectors/test') {
         const t = opts.test ?? { ok: true, relations: 214, covered: 40, roleWider: true }
-        return json({ ok: t.ok, error: t.error ?? '', relations: t.relations ?? 0, covered: t.covered ?? 0, roleWider: t.roleWider ?? false })
+        return json({ ok: t.ok, error: t.error ?? '', relations: t.relations ?? 0, covered: t.covered ?? 0, roleWider: t.roleWider ?? false, ...(t.status ? { status: t.status } : {}), ...(t.tookMs ? { tookMs: t.tookMs } : {}) })
       }
       const m = path.match(/^\/api\/v1\/admin\/connectors\/([^/]+)(\/(catalog|recheck|test|members))?$/)
       if (m) {
@@ -181,6 +210,11 @@ export function connectorServer(opts: Options = {}) {
         if (method === 'PATCH') {
           const b = body as ConnectorSourceInput
           if (params.get('dryRun') === 'true') return json({ impact: opts.impact ?? noImpact })
+          if (state.refuse && !b.grants) {
+            const why = state.refuse
+            state.refuse = undefined
+            return problem(400, 'Invalid body', why)
+          }
           if (b.grants) {
             if (b.grantsVersion !== src.grantsVersion) {
               return problem(409, 'Grants changed', "Another admin changed this source's grants since you read them. Reload them and save again.")

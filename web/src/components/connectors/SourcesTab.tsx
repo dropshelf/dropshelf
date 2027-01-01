@@ -7,7 +7,7 @@ import { detailOf } from '../../api/client'
 import { RecheckStopped, useBulkConnectors, useSources, type Rechecked } from '../../api/connectors'
 import { BatchStopped } from '../../api/queries'
 import type { ConnectorSource, Impact } from '../../api/types'
-import { configOf, driverName, kindWord, mcpConfigOf, plural, pointsTo, signInWord, sourceKind, sourcePath } from '../../lib/connectors'
+import { configOf, driverName, httpConfigOf, httpSignInWord, kindWord, mcpConfigOf, plural, pointsTo, signInWord, sourceKind, sourcePath } from '../../lib/connectors'
 import { Notice, SelectionBar } from '../admin/bits'
 import { fold } from '../admin/fold'
 import { useSelection, type Selection } from '../admin/useSelection'
@@ -19,6 +19,7 @@ import Dialog from '../ui/Dialog'
 import { cn } from '../ui/cn'
 import { EmptyState, KindTile, LoadFailed, SkeletonRows } from './bits'
 import { AddDatabase } from './DatabaseForm'
+import HttpAddPanel from './HttpAddPanel'
 import { impactSentence } from './impact'
 import McpAddPanel from './McpAddPanel'
 
@@ -74,9 +75,10 @@ export default function SourcesTab() {
   const byName = [...(list0.data ?? [])].sort((a, b) => a.name.localeCompare(b.name))
   const databases = byName.filter((s) => sourceKind(s) === 'sql' || sourceKind(s) === 'documents')
   const servers = byName.filter((s) => sourceKind(s) === 'mcp')
+  const apis = byName.filter((s) => sourceKind(s) === 'http')
   // A kind this version does not know, added by another one: listed by its own name.
   const others = byName.filter((s) => sourceKind(s) === 'other')
-  const list = [...databases, ...servers, ...others]
+  const list = [...databases, ...servers, ...apis, ...others]
   const sel = useSelection(
     list.map((s) => s.id),
     'sources',
@@ -129,7 +131,7 @@ export default function SourcesTab() {
       <Notice text={said.text} alert={said.alert} />
       {list0.isPending && <SkeletonRows label="Loading sources" rows={3} />}
       {list0.isError && <LoadFailed what="The sources could not be loaded." detail={detailOf(list0.error)} onRetry={() => void list0.refetch()} />}
-      {list0.data && list.length === 0 && <EmptyState icon={<Database aria-hidden="true" />} title="No sources yet" help="Connect a database or an MCP server." action={add} />}
+      {list0.data && list.length === 0 && <EmptyState icon={<Database aria-hidden="true" />} title="No sources yet" help="Connect a database, an MCP server or an HTTP API." action={add} />}
       {databases.length > 0 && (
         <Group
           title="Databases"
@@ -153,40 +155,7 @@ export default function SourcesTab() {
               <th scope="col" className={`${th} text-right`}>Errors today</th>
             </>
           }
-          row={(s) => {
-            const u = s.usage
-            const grants = u?.grants ?? s.grants.length
-            return (
-              <>
-                <NameCell s={s} extra={grants === 0 ? 'Admins only' : ''} />
-                <td className={cn('px-3 py-1.5 text-label', fold.meta)}>{driverName(s.driver)}</td>
-                <td className={cn(num, fold.meta)}>
-                  {grants > 0 ? (
-                    <Link to={sourcePath(s.name, 'grants')} aria-label={`${plural(grants, 'grant')} on ${s.name}`} className="relative z-10 underline-offset-2 hover:underline focus-ring">
-                      {grants}
-                    </Link>
-                  ) : (
-                    <span className="text-faint">0</span>
-                  )}
-                  <span className={fold.onPhone}> {grants === 1 ? 'grant' : 'grants'}</span>
-                </td>
-                <DropsCell s={s} />
-                <td className={cn(num, u?.waiting ? fold.meta : fold.hide)}>
-                  {u?.waiting ? (
-                    <Link to={`${sourcePath(s.name, 'queries')}?state=pending`} aria-label={`${u.waiting} waiting on ${s.name}`} className="relative z-10 inline-flex items-center gap-1 text-warning underline-offset-2 hover:underline focus-ring">
-                      <Clock className="size-3.5" aria-hidden="true" />
-                      {u.waiting}
-                      <span className={fold.onPhone}> waiting</span>
-                    </Link>
-                  ) : (
-                    <span className="text-faint">0</span>
-                  )}
-                </td>
-                <BlockedCell s={s} />
-                <ErrorsCell s={s} />
-              </>
-            )
-          }}
+          row={(s) => <GrantedRow s={s} first={driverName(s.driver)} />}
         />
       )}
       {servers.length > 0 && (
@@ -249,12 +218,31 @@ export default function SourcesTab() {
           }}
         />
       )}
+      {apis.length > 0 && (
+        <Group
+          title="HTTP APIs"
+          list={apis}
+          sel={sel}
+          aside={databases.length === 0 && servers.length === 0 ? add : undefined}
+          head={
+            <>
+              <th scope="col" className={th}>Sign-in</th>
+              <th scope="col" className={`${th} text-right`}>Grants</th>
+              <th scope="col" className={`${th} text-right`}>Drops</th>
+              <th scope="col" className={`${th} text-right`}>Waiting</th>
+              <th scope="col" className={`${th} text-right`}>Blocked</th>
+              <th scope="col" className={`${th} text-right`}>Errors today</th>
+            </>
+          }
+          row={(s) => <GrantedRow s={s} first={httpSignInWord(httpConfigOf(s).auth)} />}
+        />
+      )}
       {others.length > 0 && (
         <Group
           title="Other sources"
           list={others}
           sel={sel}
-          aside={databases.length === 0 && servers.length === 0 ? add : undefined}
+          aside={databases.length === 0 && servers.length === 0 && apis.length === 0 ? add : undefined}
           head={
             <>
               <th scope="col" className={th}>Kind</th>
@@ -315,7 +303,47 @@ export default function SourcesTab() {
       {choosing && <AddSource onClose={() => setChoosing(false)} />}
       {rest === 'new-mcp' && <McpAddPanel />}
       {rest === 'new' && <AddDatabase />}
+      {rest === 'new-http' && <HttpAddPanel />}
     </div>
+  )
+}
+
+/**
+ * GrantedRow is the row of a source that takes grants, a database or an API: its name, what kind of
+ * thing it is in one word (its driver, or how it signs in), and the counts its grants and queries give.
+ */
+function GrantedRow({ s, first }: { s: ConnectorSource; first: string }) {
+  const u = s.usage
+  const grants = u?.grants ?? s.grants.length
+  return (
+    <>
+      <NameCell s={s} extra={grants === 0 ? 'Admins only' : ''} />
+      <td className={cn('px-3 py-1.5 text-label', fold.meta)}>{first}</td>
+      <td className={cn(num, fold.meta)}>
+        {grants > 0 ? (
+          <Link to={sourcePath(s.name, 'grants')} aria-label={`${plural(grants, 'grant')} on ${s.name}`} className="relative z-10 underline-offset-2 hover:underline focus-ring">
+            {grants}
+          </Link>
+        ) : (
+          <span className="text-faint">0</span>
+        )}
+        <span className={fold.onPhone}> {grants === 1 ? 'grant' : 'grants'}</span>
+      </td>
+      <DropsCell s={s} />
+      <td className={cn(num, u?.waiting ? fold.meta : fold.hide)}>
+        {u?.waiting ? (
+          <Link to={`${sourcePath(s.name, 'queries')}?state=pending`} aria-label={`${u.waiting} waiting on ${s.name}`} className="relative z-10 inline-flex items-center gap-1 text-warning underline-offset-2 hover:underline focus-ring">
+            <Clock className="size-3.5" aria-hidden="true" />
+            {u.waiting}
+            <span className={fold.onPhone}> waiting</span>
+          </Link>
+        ) : (
+          <span className="text-faint">0</span>
+        )}
+      </td>
+      <BlockedCell s={s} />
+      <ErrorsCell s={s} />
+    </>
   )
 }
 
@@ -427,6 +455,7 @@ function ErrorsCell({ s }: { s: ConnectorSource }) {
 const kinds = [
   { kind: 'sql', to: '/admin/connectors/new', name: 'Database', line: 'Postgres or Snowflake, with grants' },
   { kind: 'mcp', to: '/admin/connectors/new-mcp', name: 'MCP server', line: 'Each member signs in to it' },
+  { kind: 'http', to: '/admin/connectors/new-http', name: 'HTTP API', line: 'A JSON API behind one credential, with grants' },
 ]
 
 /** AddSource asks which kind of source to add: each kind is its icon, its name and one line, and a link to its form. */

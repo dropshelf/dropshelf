@@ -14,7 +14,7 @@ import (
 
 // listedCols is queryCols with every column named as q's, for a statement that joins the drop,
 // whose own name and description would otherwise be the ones read.
-const listedCols = "q.deploy_id, q.name, q.source_id, COALESCE(q.sql, ''), COALESCE(q.tool, ''), q.args, q.sql_hash, q.params, to_json(q.viewer_params), q.cache_ms, q.columns, q.relations, q.named, q.bound_to, q.listed, q.description, q.note, q.docs"
+const listedCols = "q.deploy_id, q.name, q.source_id, COALESCE(q.sql, ''), COALESCE(q.tool, ''), q.args, q.sql_hash, q.params, to_json(q.viewer_params), q.cache_ms, q.columns, q.relations, q.named, q.bound_to, q.listed, q.description, q.note, q.docs, q.request"
 
 // listedFrom is the listed queries that may be found at $1: of a live version, of a drop out of the
 // trash and not expired, approved, and not denied as a listing.

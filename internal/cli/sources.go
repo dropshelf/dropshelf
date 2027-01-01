@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"flag"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -29,10 +30,12 @@ func init() {
 }
 
 const sourcesUsage = `dropshelf sources                                   the data sources you may read from a drop
-dropshelf sources show <source>                     what a source holds: an MCP server's tools, a database's tables
+dropshelf sources show <source>                     what a source holds: an MCP server's tools, a database's tables, an API's paths
 dropshelf sources show <source> <tool | table>      one tool's arguments or one table's columns, and a queries.yaml entry for it
 dropshelf sources run <source> <tool> [--args JSON] call a tool once with your own connection
-dropshelf sources run <source> --sql SELECT [--param name=value]...  run one SELECT, at most 100 rows`
+dropshelf sources run <source> --sql SELECT [--param name=value]...  run one SELECT, at most 100 rows
+dropshelf sources run <source> --path /x [--method POST] [--query name=value]... [--body JSON] [--pick a.b] [--fields a,b]
+                                                    send one call to an API`
 
 func (a *app) sources(args []string) error {
 	sub, rest := a.subcommand(args)
@@ -102,12 +105,13 @@ func (a *app) sourcesList(args []string) error {
 
 // The kinds of source this CLI knows. An instance may list another: a newer one than this CLI.
 const (
-	kindSQL = "sql"
-	kindMCP = "mcp"
+	kindSQL  = "sql"
+	kindMCP  = "mcp"
+	kindHTTP = "http"
 )
 
 // knownKind is whether this CLI knows what a source of the kind holds and how to run on it.
-func knownKind(kind string) bool { return kind == kindSQL || kind == kindMCP }
+func knownKind(kind string) bool { return kind == kindSQL || kind == kindMCP || kind == kindHTTP }
 
 // sourceKind is a source's kind in words: a kind this CLI does not know is named as the instance
 // names it.
@@ -117,6 +121,8 @@ func sourceKind(s client.MemberSource) string {
 		return "database (" + s.Driver + ")"
 	case kindMCP:
 		return "MCP server"
+	case kindHTTP:
+		return "HTTP API"
 	}
 	return s.Kind
 }
@@ -160,7 +166,7 @@ func sourceAccess(s client.MemberSource) string {
 	if !knownKind(s.Kind) {
 		return "-"
 	}
-	if s.Kind == kindSQL {
+	if s.Kind == kindSQL || s.Kind == kindHTTP {
 		if len(s.Grants) == 0 && !s.Scope.All && len(s.Scope.Scope) == 0 {
 			return "no grant names you"
 		}
@@ -211,13 +217,29 @@ func sourceReach(s client.MemberSource) string {
 	if !knownKind(s.Kind) {
 		return updateCLI + " to see"
 	}
+	if s.Kind == kindHTTP {
+		var parts []string
+		if s.Scope.All {
+			parts = append(parts, "every path with GET")
+		}
+		for _, p := range pathsOf(s.Scope.Scope) {
+			parts = append(parts, p.Method+" "+p.Path)
+		}
+		if len(parts) == 0 {
+			return client.Val(s.BaseURL) + ": nothing"
+		}
+		return client.Val(s.BaseURL) + ": " + strings.Join(parts, ", ")
+	}
 	if s.Kind == kindSQL {
 		if s.Scope.All {
 			return "everything the source's role reads"
 		}
 		var parts []string
 		for _, e := range s.Scope.Scope {
-			p := e.Schema
+			p := ""
+			if e.Schema != nil {
+				p = *e.Schema
+			}
 			if e.Table != nil {
 				p += "." + *e.Table
 			}
@@ -252,7 +274,36 @@ type sourceDetail struct {
 	Blocked []string `json:"blocked,omitempty"`
 	// Limits are the source's rules a query is held to, from the list.
 	Limits *sourceLimits `json:"limits,omitempty"`
+	// What an API says of itself, and what the caller's grants admit on it.
+	BaseURL string        `json:"baseUrl,omitempty"`
+	Note    string        `json:"note,omitempty"`
+	Docs    string        `json:"docs,omitempty"`
+	Scope   *client.Scope `json:"scope,omitempty"`
 }
+
+// scopePath is one method and path pattern a grant admits on an API.
+type scopePath struct {
+	Method string `json:"method"`
+	Path   string `json:"path"`
+}
+
+// pathsOf are the methods and paths among a scope's entries.
+func pathsOf(entries []client.ScopeEntry) []scopePath {
+	var out []scopePath
+	for _, e := range entries {
+		if e.Path == nil {
+			continue
+		}
+		method := client.Val(e.Method)
+		if method == "" {
+			method = "GET"
+		}
+		out = append(out, scopePath{Method: method, Path: *e.Path})
+	}
+	return out
+}
+
+func (d sourceDetail) api() bool { return d.Kind == kindHTTP }
 
 // sourceLimits are how long a source caches an answer and how many rows one may have.
 type sourceLimits struct {
@@ -267,7 +318,7 @@ func (d sourceDetail) limitsLine() string {
 		return ""
 	}
 	s := fmt.Sprintf("Answers are cached for %s unless a query's cache: says otherwise, and a query may ask for no less than %s.", d.Limits.CacheDefault, d.Limits.CacheMin)
-	if !d.mcp() && d.Limits.MaxRows > 0 {
+	if !d.mcp() && !d.api() && d.Limits.MaxRows > 0 {
 		s += fmt.Sprintf(" An answer has at most %d rows; a query answering more is refused, never cut.", d.Limits.MaxRows)
 	}
 	return s + "\n"
@@ -344,6 +395,12 @@ func (a *app) sourcesShow(args []string) error {
 				}
 			}
 		}
+	}
+	if d.api() {
+		if len(pos) == 2 {
+			return usage("an API has neither tools nor tables: dropshelf sources show %s lists the paths you may call", d.Name)
+		}
+		return a.showAPI(d)
 	}
 	if len(pos) == 2 {
 		if d.mcp() {
@@ -527,14 +584,183 @@ func (a *app) showTable(d sourceDetail, name string) error {
 	return a.out(map[string]any{"source": d.Name, "relation": rel, "queriesYAML": entry, "pageJS": js}, b.String())
 }
 
+// showAPI prints what an API source is, the paths the caller may call on it, and an entry to start
+// a query from.
+func (a *app) showAPI(d sourceDetail) error {
+	var all bool
+	var paths []scopePath
+	if d.Scope != nil {
+		all, paths = d.Scope.All, pathsOf(d.Scope.Scope)
+	}
+	entry, name, path, parts := httpEntry(d.Name, paths)
+	method, invented := entryMethod(paths)
+	var b strings.Builder
+	fmt.Fprintf(&b, "%s is an API at %s.\n", d.Name, d.BaseURL)
+	if d.Note != "" {
+		b.WriteString(d.Note + "\n")
+	}
+	if d.Docs != "" {
+		b.WriteString("Its documentation: " + d.Docs + "\n")
+	}
+	switch {
+	case all && len(paths) == 0:
+		b.WriteString("\nA query may call every path with GET.\n")
+	case len(paths) == 0:
+		b.WriteString("\nNo grant of yours names a path on it.\n")
+	default:
+		b.WriteString("\nA query may call:\n\n")
+		rows := make([][]string, 0, len(paths)+1)
+		if all {
+			rows = append(rows, []string{"GET", "every path"})
+		}
+		for _, p := range paths {
+			rows = append(rows, []string{p.Method, p.Path})
+		}
+		b.WriteString(table([]string{"METHOD", "PATH"}, rows))
+		b.WriteString("\n* stands for one part of a path, and ** at the end for everything below.\n")
+	}
+	if l := d.limitsLine(); l != "" {
+		b.WriteString("\n" + l)
+	}
+	b.WriteString("\nIn _dropshelf/queries.yaml:\n\n")
+	b.WriteString(entry)
+	if invented {
+		b.WriteString("\n" + path + " stands for a path of the API: replace it with a real one from its documentation.\n")
+	}
+	b.WriteString("\nquery: adds a query string, body: a JSON body to a POST, pick: keeps one part of the answer, and fields: keeps these keys of each item.\n")
+	js := pageCallWith(d.Name, name, parts, httpParams, "res.result is what the API answered, after pick and fields; res.fetchedAt says when it was read.")
+	b.WriteString("\nIn the page:\n\n" + indent(js, "  ") + "\n")
+	try := "dropshelf sources run " + shellQuote(d.Name) + " --path " + shellQuote(path)
+	if method == "POST" {
+		try += " --method POST"
+	}
+	if strings.Contains(path, "{{") {
+		b.WriteString("\nTry it first, with a value written in place of each {{name}}: " + try)
+	} else {
+		b.WriteString("\nTry it first: " + try)
+	}
+	if paths == nil {
+		paths = []scopePath{}
+	}
+	return a.out(map[string]any{"name": d.Name, "kind": d.Kind, "driver": d.Driver, "baseUrl": d.BaseURL, "note": d.Note, "docs": d.Docs,
+		"scope": d.Scope, "all": all, "paths": paths, "limits": d.Limits, "queriesYAML": entry, "pageJS": js}, b.String())
+}
+
+// entryMethod is the method of the path a starter entry is written from: the first GET a grant
+// names, else the first POST. invented is true when no grant names a path to go by, so the entry's
+// path is a stand-in.
+func entryMethod(paths []scopePath) (method string, invented bool) {
+	for _, p := range paths {
+		if p.Method == "GET" {
+			return "GET", false
+		}
+	}
+	if len(paths) > 0 {
+		return paths[0].Method, false
+	}
+	return "GET", true
+}
+
+// yamlWords are the plain words YAML reads as something other than text.
+var yamlWords = []string{"null", "true", "false", "yes", "no", "on", "off", "y", "n"}
+
+// plainPath is a path YAML reads as text with no quotes.
+var plainPath = regexp.MustCompile(`^/[A-Za-z0-9_./{}@~*-]*$`)
+
+// httpEntry is a queries.yaml entry to start from for an API: the first GET path a grant names, or
+// the first POST when it names no GET, each part the grant leaves open turned into a parameter a
+// visitor or the page fills. With no path to go by it is a path to replace. It also answers the
+// query's name, the path it wrote and the parameters it declared, which the page's call must pass.
+// The entry is one the queries file takes and the grant covers.
+func httpEntry(source string, paths []scopePath) (entry, name, path string, params []string) {
+	method, invented := entryMethod(paths)
+	pattern := "/items"
+	if !invented {
+		for _, p := range paths {
+			if p.Method == method {
+				pattern = p.Path
+				break
+			}
+		}
+	}
+	var segs []string
+	param := func() {
+		p := "part"
+		if len(params) > 0 {
+			p = fmt.Sprintf("part%d", len(params)+1)
+		}
+		params = append(params, p)
+		segs = append(segs, "{{"+p+"}}")
+	}
+	// Only the leading slash is taken off: a pattern that ends in one names a path that does too.
+	parts := strings.Split(strings.TrimPrefix(pattern, "/"), "/")
+	for i, seg := range parts {
+		switch {
+		case seg == "**":
+			// Everything below, the path above it included: that one is written.
+		case seg == "*":
+			param()
+		case seg == "" && i == len(parts)-1:
+			segs = append(segs, "")
+		default:
+			segs = append(segs, seg)
+			if q := queryName(seg); q != "" {
+				name = q
+			}
+		}
+	}
+	if name == "" || slices.Contains(yamlWords, name) {
+		name = strings.Trim(name+"_items", "_")
+	}
+	path = "/" + strings.Join(segs, "/")
+	written := path
+	if !plainPath.MatchString(path) || strings.HasSuffix(path, ":") {
+		q, _ := json.Marshal(path)
+		written = string(q)
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "queries:\n  %s:\n    source: %s\n", name, yamlKey(source))
+	if method != "GET" {
+		fmt.Fprintf(&b, "    method: %s\n", method)
+	}
+	fmt.Fprintf(&b, "    path: %s\n", written)
+	if len(params) > 0 {
+		b.WriteString("    params:\n")
+		for _, p := range params {
+			fmt.Fprintf(&b, "      %s: { type: string }\n", p)
+		}
+	}
+	return b.String(), name, path, params
+}
+
 // pageCall is the page's side of a query: the module that loads the platform's script and runs the
 // query by its name, with what its answer holds and how a parameter reaches it.
 func pageCall(source, query, params, answer string) string {
+	return pageCallWith(source, query, nil, params, answer)
+}
+
+// pageCallWith is pageCall for a query whose entry declares parameters with no default: the call
+// passes a value for each of pass, so the entry and the call copied together run.
+func pageCallWith(source, query string, pass []string, params, answer string) string {
 	s, _ := json.Marshal(source)
 	q, _ := json.Marshal(query)
+	args, note := "", ""
+	if len(pass) > 0 {
+		vals := make([]string, len(pass))
+		for i, p := range pass {
+			vals[i] = p + ": '...'"
+		}
+		args = ", { " + strings.Join(vals, ", ") + " }"
+		names, fill, each := pass[0], "fills", "it"
+		if len(pass) > 1 {
+			names, fill, each = strings.Join(pass[:len(pass)-1], ", ")+" and "+pass[len(pass)-1], "fill", "each"
+		}
+		note = "  // " + names + " " + fill + " the path: pass a real value for " + each + ".\n"
+	}
 	return "<script type=\"module\">\n" +
 		"  import dropshelf from '/_dropshelf/dropshelf.js'\n" +
-		"  const res = await dropshelf.connect(" + string(s) + ").run(" + string(q) + ")\n" +
+		"  const res = await dropshelf.connect(" + string(s) + ").run(" + string(q) + args + ")\n" +
+		note +
 		"  // " + answer + "\n" +
 		"  // " + params + "\n" +
 		"</script>\n"
@@ -546,6 +772,7 @@ func pageCall(source, query, params, answer string) string {
 const (
 	toolParams = "To let a visitor pick an argument, write it as \"{{team}}\" in args, declare team under params, and pass run(name, { team: 'web' })."
 	sqlParams  = "To let a visitor pick a value, write :from in the SQL, declare from under params, and pass run(name, { from: '2026-11-01' })."
+	httpParams = "To let a visitor pick a value, write it as \"{{state}}\" in path, query or body, declare state under params, and pass run(name, { state: 'open' })."
 )
 
 // quoteIdent is a name as SQL reads it back exactly, case and spaces kept: in double quotes, a
@@ -593,18 +820,54 @@ func (a *app) sourcesRun(args []string) error {
 	sql := fs.String("sql", "", "for a database: one SELECT in the source's dialect")
 	var params multi
 	fs.Var(&params, "param", "for --sql: a :name placeholder's value, as name=value; repeat for each")
+	path := fs.String("path", "", "for an API: the call's path, added to the source's base address")
+	method := fs.String("method", "", "for --path: GET (the default) or POST")
+	var query multi
+	fs.Var(&query, "query", "for --path: one name=value of the query string; repeat for each, and repeat a name to send it more than once")
+	bodyJSON := fs.String("body", "", "for --path with --method POST: the body as a JSON object")
+	pick := fs.String("pick", "", "for --path: a dotted path into the answer, such as data.items; the rest is dropped")
+	fields := fs.String("fields", "", "for --path: the keys to keep of the answer, or of each item of a list, separated by commas")
 	pos, err := parse(fs, args)
 	if err != nil {
 		return err
 	}
 	if len(pos) < 1 || len(pos) > 2 {
-		return usage("name a source, then a tool or --sql:\n%s", sourcesUsage)
+		return usage("name a source, then a tool, --sql or --path:\n%s", sourcesUsage)
 	}
 	name := pos[0]
 	body := map[string]any{}
+	given := 0
+	for _, set := range []bool{len(pos) == 2, *sql != "", *path != ""} {
+		if set {
+			given++
+		}
+	}
+	if given > 1 {
+		return usage("give one of a tool, --sql or --path: a tool for an MCP server, --sql for a database, --path for an API")
+	}
+	if *path == "" {
+		for _, f := range []struct {
+			flag string
+			set  bool
+		}{{"--method", *method != ""}, {"--query", len(query) > 0}, {"--body", *bodyJSON != ""}, {"--pick", *pick != ""}, {"--fields", *fields != ""}} {
+			if f.set {
+				return usage("%s is for --path, a call on an API", f.flag)
+			}
+		}
+	}
 	switch {
-	case len(pos) == 2 && *sql != "":
-		return usage("give a tool for an MCP server or --sql for a database, not both")
+	case *path != "":
+		switch {
+		case len(params) > 0:
+			return usage("--param is for --sql; a call takes its values written out in --path, --query and --body")
+		case *argsJSON != "":
+			return usage("--args is for a tool; a call takes --query and --body")
+		}
+		call, err := callBody(*path, *method, query, *bodyJSON, *pick, *fields, flagGiven(fs, "fields"))
+		if err != nil {
+			return err
+		}
+		body = call
 	case len(pos) == 2:
 		if len(params) > 0 {
 			return usage("--param is for --sql; a tool takes its arguments in --args, as a JSON object")
@@ -636,7 +899,7 @@ func (a *app) sourcesRun(args []string) error {
 		}
 		body["sql"], body["params"] = *sql, ps
 	default:
-		return usage("name the tool to call, or give --sql for a database:\n%s", sourcesUsage)
+		return usage("name the tool to call, or give --sql for a database or --path for an API:\n%s", sourcesUsage)
 	}
 	c, _, err := a.client()
 	if err != nil {
@@ -651,13 +914,134 @@ func (a *app) sourcesRun(args []string) error {
 			if kind, ok := a.unknownKindOf(c, name); ok {
 				return &exitError{code: ExitUsage, msg: fmt.Sprintf("%s is a source of kind %s, which this version of the CLI cannot run: %s", name, kind, updateCLI)}
 			}
+			// Tried the way another kind of source is tried: said in this command's own words.
+			if msg := a.wrongWay(c, name, body); msg != "" {
+				return usage("%s", msg)
+			}
 		}
 		return a.sourceErrFor(c, name, err)
 	}
 	if _, isTool := body["tool"]; isTool {
 		return a.out(ans, toolResultText(ans.Result))
 	}
+	if _, isCall := body["path"]; isCall {
+		if len(ans.Result) == 0 {
+			return a.out(ans, "The API answered nothing.")
+		}
+		return a.out(ans, toolResultText(ans.Result))
+	}
 	return a.out(ans, rowsText(ans))
+}
+
+// flagGiven is whether the flag was set on the command line, also to an empty value.
+func flagGiven(fs *flag.FlagSet, name string) bool {
+	given := false
+	fs.Visit(func(f *flag.Flag) { given = given || f.Name == name })
+	return given
+}
+
+// wrongWay says how to try a source that was tried as another kind is, or nothing when the way
+// fits its kind or the kind cannot be read.
+func (a *app) wrongWay(c *client.Client, name string, body map[string]any) string {
+	srcs, err := a.sourceList(c)
+	if err != nil {
+		return ""
+	}
+	_, call := body["path"]
+	_, tool := body["tool"]
+	_, sql := body["sql"]
+	for _, s := range srcs {
+		if s.Name != name {
+			continue
+		}
+		switch {
+		case s.Kind == kindHTTP && !call:
+			return fmt.Sprintf("%s is an API: try it with --path, such as dropshelf sources run %s --path /items; dropshelf sources show %s lists the paths you may call", name, shellQuote(name), shellQuote(name))
+		case s.Kind == kindSQL && !sql:
+			return fmt.Sprintf("%s is a database: try it with --sql, such as dropshelf sources run %s --sql 'SELECT 1'", name, shellQuote(name))
+		case s.Kind == kindMCP && !tool:
+			return fmt.Sprintf("%s is an MCP server: name one of its tools, as dropshelf sources show %s lists them", name, shellQuote(name))
+		}
+	}
+	return ""
+}
+
+// callBody is the run route's body for one call on an API, from the flags as typed. fieldsGiven is
+// whether --fields was typed at all.
+func callBody(path, method string, query []string, bodyJSON, pick, fields string, fieldsGiven bool) (map[string]any, error) {
+	switch {
+	case !strings.HasPrefix(path, "/"):
+		return nil, usage("--path starts with /, as in --path /items: it is added to the source's base address")
+	case strings.Contains(path, "?"):
+		p, q, _ := strings.Cut(path, "?")
+		hint := ""
+		for _, kv := range strings.Split(q, "&") {
+			if kv != "" {
+				hint += " --query " + shellQuote(kv)
+			}
+		}
+		return nil, usage("--path takes the path alone; give the query string with --query, as in --path %s%s", shellQuote(p), hint)
+	case strings.Contains(path, "#"):
+		return nil, usage("a path has no # part: give --path up to it")
+	case strings.Contains(path, "{{") || strings.ContainsAny(path, "<>"):
+		return nil, usage("a tried call has no parameters: write the value out in --path, in place of the {{name}} or <name>")
+	}
+	method = strings.ToUpper(strings.TrimSpace(method))
+	if method == "" {
+		method = "GET"
+	}
+	if method != "GET" && method != "POST" {
+		return nil, usage("--method is GET or POST, not %s", method)
+	}
+	out := map[string]any{"path": path, "method": method}
+	if len(query) > 0 {
+		q := map[string]any{}
+		for _, kv := range query {
+			k, v, ok := strings.Cut(kv, "=")
+			if !ok || k == "" {
+				return nil, usage("--query is name=value, not %q", kv)
+			}
+			switch had := q[k].(type) {
+			case nil:
+				q[k] = v
+			case string:
+				q[k] = []string{had, v}
+			case []string:
+				q[k] = append(had, v)
+			}
+		}
+		out["query"] = q
+	}
+	if bodyJSON != "" {
+		if method != "POST" {
+			return nil, usage("--body goes with --method POST: a GET sends none")
+		}
+		var v any
+		if err := json.Unmarshal([]byte(bodyJSON), &v); err != nil {
+			return nil, usage("--body is a JSON object, such as '{\"state\": \"open\"}': %v", err)
+		}
+		if _, isObject := v.(map[string]any); !isObject {
+			return nil, usage("--body is a JSON object, such as '{\"state\": \"open\"}', not %s", bodyJSON)
+		}
+		// Sent as it was typed: decoding it would round a number wider than a float holds.
+		out["body"] = json.RawMessage(bodyJSON)
+	}
+	if pick != "" {
+		out["pick"] = pick
+	}
+	if fieldsGiven {
+		var keep []string
+		for _, f := range strings.Split(fields, ",") {
+			if f = strings.TrimSpace(f); f != "" {
+				keep = append(keep, f)
+			}
+		}
+		if len(keep) == 0 {
+			return nil, usage("--fields names at least one key, as in --fields id,title")
+		}
+		out["fields"] = keep
+	}
+	return out, nil
 }
 
 // toolResultText is a tool's answer as indented JSON, or its text when it is a string.

@@ -1,10 +1,12 @@
 package admin
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"net/url"
 	"reflect"
 	"regexp"
@@ -76,8 +78,11 @@ type SourceInput struct {
 // TestResult is Test connection: whether the source answered, and what its role can read against
 // what the scope admits.
 type TestResult struct {
-	OK        bool
-	Error     string
+	OK    bool
+	Error string
+	// Status and Took are what a source that is asked, not read, answered with, and how fast.
+	Status    int
+	Took      time.Duration
 	Relations int
 	Covered   int
 	// RoleWider is a role that can read more than the scope admits: the role is the hard limit, and
@@ -191,11 +196,38 @@ func (s *Service) apply(src *store.ConnectorSource, in SourceInput, create bool)
 	if !create && src.Kind == kind.Name() {
 		stored = src.Config
 	}
+	// A source turned into another kind of source: what it held was given to the kind it was.
+	kindChanged := !create && src.Kind != "" && src.Kind != kind.Name()
+	hadGrants := len(src.Grants) > 0
 	if err := kind.ValidateSource(in.Driver, in.Config, stored); err != nil {
 		return inputErr("%v", err)
 	}
+	// What is stored is the config as its kind read it, so that what is read back later is what
+	// was checked here.
+	canon, err := connector.CanonicalConfig(kind, in.Config)
+	if err != nil {
+		return inputErr("%v", err)
+	}
+	// A config that says what the stored one says is the stored one: the column writes its keys
+	// in its own order, and a save that changes nothing about the connection must not look like
+	// one that does.
+	if len(stored) > 0 && !kindChanged {
+		if was, werr := connector.CanonicalConfig(kind, stored); werr == nil && bytes.Equal(was, canon) {
+			canon = stored
+		}
+	}
+	in.Config = canon
 	src.Name, src.Driver, src.Kind, src.Config = in.Name, in.Driver, kind.Name(), in.Config
+	// A kind may say what its sources need of their credential at this save.
+	var need connector.SecretNeed
+	if rule, ok := kind.(connector.SecretRule); ok {
+		need = rule.SecretFor(in.Config, stored)
+	}
 	switch {
+	case in.Secret != nil && need.None:
+		return inputErr("A source that signs in with none takes no credential.")
+	case in.Secret != nil && connector.IsSecretRef(*in.Secret) && need.NoRef:
+		return inputErr("This source's credential is typed here and sealed; it cannot name an environment variable.")
 	case in.Secret != nil && connector.IsSecretRef(*in.Secret):
 		if err := connector.CheckSecretRef(*in.Secret); err != nil {
 			return inputErr("A credential reference is ${DROPSHELF_CONNECTOR_NAME}, an environment variable whose name starts with DROPSHELF_CONNECTOR_.")
@@ -210,8 +242,27 @@ func (s *Service) apply(src *store.ConnectorSource, in SourceInput, create bool)
 			return err
 		}
 		src.SecretSealed, src.SecretRef = sealed, ""
+	case kindChanged && (need.Typed || (!need.None && kind.SecretRequired())):
+		// The credential it has was given to a source of another kind, which would send it
+		// elsewhere and in another form.
+		return inputErr("Type the credential again: the source is becoming another kind of source.")
+	case kindChanged:
+		// The new kind asks for none, so none is carried over.
+		src.SecretSealed, src.SecretRef = nil, ""
+	case need.None:
+		// A credential it kept from before is not kept for a source that sends none.
+		src.SecretSealed, src.SecretRef = nil, ""
+	case need.Typed && create:
+		return inputErr("A new source needs its credential.")
+	case need.Typed:
+		// The one it has was given for another address, or to be sent in another form.
+		return inputErr("Type the credential again: the address or the sign-in changed.")
 	case create && kind.SecretRequired():
 		return inputErr("A new source needs its credential.")
+	}
+	if kindChanged && in.Grants == nil && hadGrants {
+		// What a grant admits is read by the kind: a database's "everything" is not an API's.
+		return inputErr("This source is becoming another kind of source, and its grants are read differently there: send the grants it should have, or an empty list for none.")
 	}
 	if in.Grants != nil || create {
 		var stored []store.SourceGrant
@@ -272,7 +323,16 @@ func (s *Service) apply(src *store.ConnectorSource, in SourceInput, create bool)
 }
 
 func sourceDetails(src *store.ConnectorSource) map[string]any {
-	return map[string]any{"name": src.Name, "driver": src.Driver, "grants": len(src.Grants)}
+	d := map[string]any{"name": src.Name, "driver": src.Driver, "grants": len(src.Grants)}
+	// A kind may add where its source calls and how it signs in; never a credential.
+	if k, err := connector.KindOf(src); err == nil {
+		if e, ok := k.(connector.Eventful); ok {
+			for name, v := range e.EventDetails(src) {
+				d[name] = v
+			}
+		}
+	}
+	return d
 }
 
 // maxGrants bounds a source's grants (grants addendum 7).
@@ -1153,6 +1213,9 @@ func (s *Service) TestSource(ctx context.Context, id string) (TestResult, error)
 	if err != nil {
 		return TestResult{}, err
 	}
+	if res, ok, err := s.testByAsking(ctx, src); ok {
+		return res, err
+	}
 	if src.Kind != kindSQL {
 		return TestResult{}, ErrNoCatalog
 	}
@@ -1192,6 +1255,9 @@ func (s *Service) TestTyped(ctx context.Context, id string, in SourceInput) (Tes
 	if err := s.apply(src, in, id == ""); err != nil {
 		return TestResult{}, err
 	}
+	if res, ok, err := s.testByAsking(ctx, src); ok {
+		return res, err
+	}
 	if src.Kind != kindSQL {
 		return TestResult{}, ErrNoCatalog
 	}
@@ -1200,6 +1266,45 @@ func (s *Service) TestTyped(ctx context.Context, id string, in SourceInput) (Tes
 		return TestResult{Error: sourceWords(err)}, nil
 	}
 	return testResult(cat, src.Grants), nil
+}
+
+// testByAsking tests a source of a kind that is asked rather than read. ok is false for any other
+// kind. The credential is the one src carries: apply has already refused a typed address the
+// stored credential was not given for.
+func (s *Service) testByAsking(ctx context.Context, src *store.ConnectorSource) (res TestResult, ok bool, err error) {
+	kind, kerr := connector.KindOf(src)
+	if kerr != nil {
+		return res, false, nil
+	}
+	tester, ok := kind.(connector.Tester)
+	if !ok {
+		return res, false, nil
+	}
+	var secret []byte
+	if len(src.SecretSealed) > 0 {
+		if secret, err = s.Connectors.Sealer().Open(src.SecretSealed); err != nil {
+			// A source that cannot be asked is a result, as one that does not answer is.
+			res.Error = "the stored credential cannot be opened; type it again"
+			return res, true, nil
+		}
+	}
+	status, took, terr := tester.Test(ctx, src, secret)
+	res.Status, res.Took = status, took
+	switch {
+	case errors.Is(terr, connector.ErrTimeout):
+		res.Error = "the API did not answer in time"
+	case terr != nil:
+		res.Error = sourceWords(terr)
+	case (status == http.StatusUnauthorized || status == http.StatusForbidden) && len(secret) == 0:
+		res.Error = "the API asked for a credential, and this source sends none"
+	case status == http.StatusUnauthorized || status == http.StatusForbidden:
+		res.Error = "the credential was refused"
+	case status >= 200 && status <= 299:
+		res.OK = true
+	default:
+		res.Error = fmt.Sprintf("the API answered %d", status)
+	}
+	return res, true, nil
 }
 
 // testResult counts a catalog against what the grants together admit directly: a table behind a
@@ -1222,6 +1327,11 @@ func sourceWords(err error) string {
 	var se *connector.SourceError
 	if errors.As(err, &se) {
 		return se.Msg
+	}
+	// Why an API gave no answer is for the admin who tests it, who can change what caused it.
+	var ue *connector.UpstreamError
+	if errors.As(err, &ue) && ue.Cause != "" {
+		return ue.Error() + ": " + ue.Cause
 	}
 	return err.Error()
 }
@@ -1489,6 +1599,8 @@ type MemberSource struct {
 	Source store.ConnectorSource
 	Scope  connector.Scope
 	Grants []store.SourceGrant
+	// About is what the source says of itself, for a kind whose sources do.
+	About connector.About
 }
 
 // SourcesFor is the sources p may use (section 6.2), each with p's scope on it, with groups from p's
@@ -1517,7 +1629,7 @@ func (s *Service) SourcesFor(ctx context.Context, p auth.Principal, groups []str
 		}
 		who := connector.WhoOf(p, groups)
 		if scope, ok := connector.ScopeFor(who, src.Grants); ok {
-			out = append(out, MemberSource{Source: src, Scope: scope, Grants: connector.MatchingGrants(who, src.Grants)})
+			out = append(out, MemberSource{Source: src, Scope: scope, Grants: connector.MatchingGrants(who, src.Grants), About: connector.AboutSource(&src)})
 		}
 	}
 	return out, nil
@@ -1540,11 +1652,15 @@ func (s *Service) RunAdHoc(ctx context.Context, p auth.Principal, groups []strin
 	if connector.BuiltIn(src) {
 		return nil, store.ErrNotFound
 	}
-	if src.Kind != kindSQL {
-		return nil, inputErr("Source %s is an MCP server: give run_query a tool and its args, not sql.", src.Name)
-	}
-	if !connector.MayUse(connector.WhoOf(p, groups), src) {
+	// Whether they may use it comes first: a source a member may not use is not there.
+	if connector.TakesGrants(src) && !connector.MayUse(connector.WhoOf(p, groups), src) {
 		return nil, store.ErrNotFound
+	}
+	if src.Kind != kindSQL {
+		if isMCP(src) {
+			return nil, inputErr("Source %s is an MCP server: give run_query a tool and its args, not sql.", src.Name)
+		}
+		return nil, inputErr("Source %s is not a database: it does not take sql.", src.Name)
 	}
 	checker := &connector.Checker{Store: s.Store, Runtime: s.Connectors}
 	q, err := checker.CheckAdHoc(ctx, src, connector.WhoOf(p, groups), sql)
@@ -1570,4 +1686,67 @@ func (s *Service) RunAdHoc(ctx context.Context, p auth.Principal, groups []strin
 	capped := *src
 	capped.MaxRows = min(src.MaxRows, adHocRows)
 	return s.Connectors.Run(ctx, connector.RunRequest{Source: &capped, Query: &q, DropID: "-", Args: args, ViewerID: p.UserID, Info: connector.RunQueryInfo})
+}
+
+// RunAdHocCall is a try of a call: one request on a source p may use, checked as a publish checks
+// a drop's calls, never cached, counted under the drop "-". A source p may not use is
+// store.ErrNotFound, as if it did not exist. A GET needs a grant of p's that covers its path and
+// does not look at the grant's policy, as a try of a statement does not. A POST carries a body
+// nothing checks, so it runs only under a grant whose calls serve at once, and each one that is
+// sent leaves an event line: who, from where (a is the caller as an event names them), the source,
+// the method and the path, never the body.
+func (s *Service) RunAdHocCall(ctx context.Context, a Actor, p auth.Principal, groups []string, sourceName string, call connector.HTTPDef, values map[string]string) (*connector.Answer, error) {
+	if err := s.needConnectors(); err != nil {
+		return nil, err
+	}
+	src, err := s.Store.Connectors().GetSourceByName(ctx, sourceName)
+	if err != nil {
+		return nil, err
+	}
+	if connector.BuiltIn(src) {
+		return nil, store.ErrNotFound
+	}
+	kind, err := connector.KindOf(src)
+	if err != nil {
+		return nil, store.ErrNotFound
+	}
+	// Whether they may use it comes first: a source a member may not use is not there, whatever
+	// kind it is.
+	who := connector.WhoOf(p, groups)
+	if connector.TakesGrants(src) && !connector.MayUse(who, src) {
+		return nil, store.ErrNotFound
+	}
+	tried, ok := kind.(connector.Tried)
+	if !ok {
+		return nil, inputErr("Source %s does not take a call: try it with a statement or a tool.", src.Name)
+	}
+	if call.Method == "" {
+		call.Method = connector.MethodGet
+	}
+	q, held, err := tried.Try(ctx, connector.CheckInput{Principal: p, Who: who, DropID: "-", Visibility: store.VisibilityRestricted, Source: src,
+		Def: connector.QueryDef{Name: "run_query", Source: src.Name, HTTP: &call}})
+	if err != nil {
+		return nil, err
+	}
+	if call.Method != connector.MethodGet && held {
+		return nil, inputErr("A %s to %s waits for an admin under your grant: declare the call in queries.yaml and publish it.", call.Method, call.Path)
+	}
+	qv := url.Values{}
+	for k, v := range values {
+		qv.Set(k, v)
+	}
+	viewer := connector.Viewer{UserID: p.UserID, Email: p.Email, User: &store.User{ID: p.UserID, Email: p.Email, Groups: groups}}
+	args, err := kind.Args(&q, src, qv, viewer, s.Now())
+	if err != nil {
+		return nil, err
+	}
+	ans, err := s.Connectors.Run(ctx, connector.RunRequest{Source: src, Query: &q, DropID: "-", Args: args, ViewerID: p.UserID, Info: connector.RunQueryInfo})
+	var limited *connector.RateLimitError
+	if call.Method != connector.MethodGet && !errors.As(err, &limited) && !errors.Is(err, connector.ErrBusy) {
+		// A line for each POST that was sent, whatever the API then said; none for one that never
+		// left because the budget for tries or the source's slots were spent.
+		s.event(a, "connector.call.try", "source", src.Name,
+			map[string]any{"method": call.Method, "path": call.Path})
+	}
+	return ans, err
 }

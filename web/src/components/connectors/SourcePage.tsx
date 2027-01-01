@@ -5,7 +5,7 @@ import { Link, useLocation, useNavigate } from 'react-router'
 import { detailOf } from '../../api/client'
 import { connectorKeys, useDeleteSource, useQueryApprovals, useRecheck, useSources } from '../../api/connectors'
 import type { ConnectorSource } from '../../api/types'
-import { configOf, driverName, kindWord, listWords, mcpConfigOf, pointsTo, signInWord, sourceKind, sourcePath, type SourceKind } from '../../lib/connectors'
+import { configOf, driverName, httpConfigOf, httpSignInWord, kindWord, listWords, mcpConfigOf, pointsTo, signInWord, sourceKind, sourcePath, type SourceKind } from '../../lib/connectors'
 import { Notice } from '../admin/bits'
 import Button from '../ui/Button'
 import Dialog from '../ui/Dialog'
@@ -13,6 +13,7 @@ import * as Tabs from '../ui/Tabs'
 import { EmptyState, KindTile, LoadFailed, SkeletonRows, backLink } from './bits'
 import DatabaseEditor from './DatabaseForm'
 import GrantsTab from './GrantsTab'
+import HttpEditor from './HttpEditor'
 import { impactSentence } from './impact'
 import McpEditor from './McpEditor'
 import MembersTab from './MembersTab'
@@ -26,6 +27,7 @@ function tabsOf(source: ConnectorSource): string[] {
   switch (kind) {
     case 'sql':
     case 'documents':
+    case 'http':
       return ['grants', 'queries', 'connection', 'limits']
     case 'mcp':
       return mcpConfigOf(source).auth === 'none' ? ['tools', 'queries', 'connection'] : ['tools', 'members', 'queries', 'connection']
@@ -39,13 +41,15 @@ function tabsOf(source: ConnectorSource): string[] {
 }
 
 /** editorOf is which editor a kind's source opens in: none for a kind the app does not know. */
-function editorOf(kind: SourceKind): 'database' | 'mcp' | 'none' {
+function editorOf(kind: SourceKind): 'database' | 'mcp' | 'http' | 'none' {
   switch (kind) {
     case 'sql':
     case 'documents':
       return 'database'
     case 'mcp':
       return 'mcp'
+    case 'http':
+      return 'http'
     case 'other':
       return 'none'
     default:
@@ -93,6 +97,7 @@ function Opened({ source, tab, all }: { source: ConnectorSource; tab?: string; a
   const [leaving, setLeaving] = useState(false)
   const [deleting, setDeleting] = useState(false)
   const mcp = sourceKind(source) === 'mcp'
+  const api = sourceKind(source) === 'http'
   const other = sourceKind(source) === 'other'
   const editor = editorOf(sourceKind(source))
   const tabs = tabsOf(source)
@@ -141,7 +146,7 @@ function Opened({ source, tab, all }: { source: ConnectorSource; tab?: string; a
         <div className="min-w-0 flex-1 basis-60">
           <p className="text-xs text-text-muted">{kindWord(source.kind)}</p>
           <h3 className="font-mono text-xl leading-7 font-semibold tracking-[-0.01em] break-all">{source.name}</h3>
-          {!other && <p className="text-label break-all text-text-muted">{`${mcp ? signInWord(mcpConfigOf(source).auth) : driverName(source.driver)} · ${pointsTo(source.driver, configOf(source))}`}</p>}
+          {!other && <p className="text-label break-all text-text-muted">{`${mcp ? signInWord(mcpConfigOf(source).auth) : api ? httpSignInWord(httpConfigOf(source).auth) : driverName(source.driver)} · ${pointsTo(source.driver, configOf(source))}`}</p>}
         </div>
         <div className="flex flex-wrap gap-2">
           {/* Nothing here can check the queries of a kind this version does not know. */}
@@ -173,6 +178,19 @@ function Opened({ source, tab, all }: { source: ConnectorSource; tab?: string; a
             {current === 'queries' && <QueriesTab fixed={source.name} />}
             {current === 'members' && <MembersTab source={source} />}
             {editor === 'mcp' && <McpEditor key={base.round} source={base.source} tab={current} onSaved={saved} />}
+            {editor === 'http' && (
+              <HttpEditor
+                key={base.round}
+                source={base.source}
+                tab={current}
+                onSaved={saved}
+                onDirty={setUnsaved}
+                onDiscard={() => {
+                  setUnsaved([])
+                  restart(source)
+                }}
+              />
+            )}
             {editor === 'database' && (
               <DatabaseEditor
                 key={base.round}
@@ -259,7 +277,15 @@ function DeleteSource({ source, all, onClose }: { source: ConnectorSource; all: 
       onOpenChange={(o) => !o && onClose()}
       icon={<Trash2 aria-hidden="true" />}
       title={`Delete ${source.name}?`}
-      description={sourceKind(source) === 'mcp' ? "Every member's connection to it goes too. This cannot be undone." : sourceKind(source) === 'other' ? 'This cannot be undone.' : 'Its credential and grants go with it. This cannot be undone.'}
+      description={
+        sourceKind(source) === 'mcp'
+          ? "Every member's connection to it goes too. This cannot be undone."
+          : sourceKind(source) === 'other'
+            ? 'This cannot be undone.'
+            : source.secret
+              ? 'Its credential and grants go with it. This cannot be undone.'
+              : 'Its grants go with it. This cannot be undone.'
+      }
       footer={
         <>
           <Button variant="secondary" onClick={onClose}>

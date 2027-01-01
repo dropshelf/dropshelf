@@ -37,7 +37,7 @@ func TestCatalogueAndStarters(t *testing.T) {
 		require.NotContains(t, links.Sites, d.ID())
 		links.Sites[d.ID()] = "https://" + d.Slug + ".drop.example.com"
 	}
-	require.Len(t, links.Sites, 13)
+	require.Len(t, links.Sites, 14)
 	require.Equal(t, "demo-welcome", All[len(All)-1].Slug)
 	for _, d := range All {
 		t.Run(d.Slug, func(t *testing.T) {
@@ -93,10 +93,14 @@ func TestCatalogueAndStarters(t *testing.T) {
 					require.NotEmpty(t, read(t, starter, id+".webp"))
 				}
 			}
-			if d.NeedsConnectors || d.NeedsTracker {
+			if d.NeedsConnectors || d.NeedsTracker || d.NeedsAPI {
 				queries := read(t, starter, "_dropshelf/queries.yaml")
 				require.Equal(t, queries, read(t, z, "_dropshelf/queries.yaml"))
-				if d.NeedsTracker {
+				if d.NeedsAPI {
+					require.Contains(t, queries, "source: demo-api")
+					require.Contains(t, queries, "path: /v1/services\n")
+					require.Contains(t, queries, "path: /v1/services/{{service}}/incidents")
+				} else if d.NeedsTracker {
 					require.Contains(t, queries, "source: demo-tracker")
 					require.Contains(t, queries, "tool: list_issues")
 					require.Contains(t, queries, "tool: issue_summary")
@@ -142,7 +146,7 @@ func TestWelcomeOnlyOffersAvailableDemos(t *testing.T) {
 }
 
 func TestDemoRequirements(t *testing.T) {
-	var db, assets, warehouse, tracker []string
+	var db, assets, warehouse, tracker, api []string
 	for _, d := range All {
 		if d.NeedsDB {
 			db = append(db, d.ID())
@@ -156,16 +160,20 @@ func TestDemoRequirements(t *testing.T) {
 		if d.NeedsTracker {
 			tracker = append(tracker, d.ID())
 		}
+		if d.NeedsAPI {
+			api = append(api, d.ID())
+		}
 	}
 	require.ElementsMatch(t, []string{"all-hands", "photo-wall", "quiz", "review", "incident", "lunch", "retro"}, db)
 	require.Equal(t, []string{"photo-wall"}, assets)
 	require.Equal(t, []string{"signups"}, warehouse)
 	require.Equal(t, []string{"issues"}, tracker)
+	require.Equal(t, []string{"status"}, api)
 }
 
-// Member names, questions, captions and MCP answers must be written as text.
+// Member names, questions, captions and what an MCP server or an API answers must be written as text.
 func TestVisitorDataAsText(t *testing.T) {
-	for _, path := range []string{"all-hands/index.html", "photo-wall/index.html", "issues/desk.js"} {
+	for _, path := range []string{"all-hands/index.html", "photo-wall/index.html", "issues/desk.js", "status/status.js"} {
 		page := read(t, files, "sites/"+path)
 		for _, sink := range []string{"innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "srcdoc", "createContextualFragment"} {
 			require.NotContains(t, page, sink, path)
@@ -185,6 +193,7 @@ func TestVisitorDataAsText(t *testing.T) {
 	require.Len(t, seeds, 12)
 	require.Contains(t, read(t, files, "sites/issues/desk.js"), "dropshelf.connect('demo-tracker')")
 	require.Contains(t, read(t, files, "sites/signups/growth.js"), "dropshelf.connect('demo-warehouse')")
+	require.Contains(t, read(t, files, "sites/status/status.js"), "dropshelf.connect('demo-api')")
 }
 
 // A demo whose page saves documents lists queries on them. Its guide keeps the page's own sample,
@@ -221,8 +230,19 @@ func TestDocumentQueriesAreLeftOutWhereTheyCannotRun(t *testing.T) {
 	}
 	require.ElementsMatch(t, []string{"all-hands", "review", "lunch", "retro"}, got)
 	for _, d := range All {
-		if d.NeedsConnectors || d.NeedsTracker {
+		if d.NeedsConnectors || d.NeedsTracker || d.NeedsAPI {
 			require.False(t, d.ListsDocuments(), d.ID())
 		}
 	}
+}
+
+// The link from the status demo to the incident demo is taken off the page where that demo is not
+// installed, so the page never counts on it being there, and hiding it is not undone by its layout.
+func TestStatusDemoDoesNotCountOnTheIncidentDemo(t *testing.T) {
+	js := read(t, files, "sites/status/status.js")
+	require.NotContains(t, js, "$('follow').hidden")
+	require.Contains(t, js, "const follow = $('follow')")
+	css := read(t, files, "sites/status/status.css")
+	require.Contains(t, css, "#follow:not([hidden])")
+	require.NotContains(t, css, "\n#follow {")
 }

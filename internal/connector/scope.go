@@ -375,39 +375,20 @@ func admittedCount(s Scope, cat Catalog) int {
 // else the smallest set of them whose union covers it; else, for an admin, the role.
 func Bind(w Who, grants []store.SourceGrant, cat Catalog, rels, named Relations, as string) ([]store.GrantRef, error) {
 	if as != "" {
-		kind, value, _ := strings.Cut(as, ":")
-		if kind == store.GrantRole {
-			if !w.Admin {
-				return nil, errors.New("as: role is for an admin's deploy only")
-			}
+		g, role, err := NamedGrant(w, grants, as)
+		if err != nil {
+			return nil, err
+		}
+		if role {
 			return []store.GrantRef{{Kind: store.GrantRole}}, nil
 		}
-		for _, g := range grants {
-			if g.Kind != kind || g.Value != value {
-				continue
-			}
-			if !KindUsable(g.Kind) {
-				return nil, fmt.Errorf("as: %s is a grant this server takes no new query under", as)
-			}
-			if !w.Admin && !w.matches(g) {
-				return nil, fmt.Errorf("as: %s is a grant you are not in", as)
-			}
-			if !covers(unionScope([]store.SourceGrant{g}), cat, rels, named) {
-				outside, through := AdmitFor(unionScope([]store.SourceGrant{g}), cat).Allowed(rels, named)
-				return nil, &NotCoveredError{Outside: outside, Through: through, Scope: unionScope([]store.SourceGrant{g})}
-			}
-			return []store.GrantRef{store.RefOf(g)}, nil
+		if !covers(unionScope([]store.SourceGrant{g}), cat, rels, named) {
+			outside, through := AdmitFor(unionScope([]store.SourceGrant{g}), cat).Allowed(rels, named)
+			return nil, &NotCoveredError{Outside: outside, Through: through, Scope: unionScope([]store.SourceGrant{g})}
 		}
-		return nil, fmt.Errorf("as: %s names no grant on this source", as)
+		return []store.GrantRef{store.RefOf(g)}, nil
 	}
-	var mine []store.SourceGrant
-	for _, g := range grants {
-		// An admin may bind any grant, but only of a kind in use: a kind this server does not know,
-		// or one that is not active, takes no new query.
-		if (w.Admin && KindUsable(g.Kind)) || w.matches(g) {
-			mine = append(mine, g)
-		}
-	}
+	mine := Candidates(w, grants)
 	type candidate struct {
 		g     store.SourceGrant
 		count int
@@ -479,6 +460,48 @@ func Bind(w Who, grants []store.SourceGrant, cat Catalog, rels, named Relations,
 	outside, through := AdmitFor(s, cat).Allowed(rels, named)
 	return nil, &NotCoveredError{Outside: outside, Through: through, Scope: s}
 }
+
+// NamedGrant is the grant a query's as: names, for w: the role (for an admin only), or a grant of
+// the source of a kind in use that w is in, or any such grant for an admin. Whether it covers the
+// query is for the kind to say.
+func NamedGrant(w Who, grants []store.SourceGrant, as string) (g store.SourceGrant, role bool, err error) {
+	kind, value, _ := strings.Cut(as, ":")
+	if kind == store.GrantRole {
+		if !w.Admin {
+			return g, false, errors.New("as: role is for an admin's deploy only")
+		}
+		return g, true, nil
+	}
+	for _, g := range grants {
+		if g.Kind != kind || g.Value != value {
+			continue
+		}
+		if !KindUsable(g.Kind) {
+			return g, false, fmt.Errorf("as: %s is a grant this server takes no new query under", as)
+		}
+		if !w.Admin && !w.matches(g) {
+			return g, false, fmt.Errorf("as: %s is a grant you are not in", as)
+		}
+		return g, false, nil
+	}
+	return g, false, fmt.Errorf("as: %s names no grant on this source", as)
+}
+
+// Candidates is the grants w may bind a new query to: those that name them, and for an admin every
+// grant of a kind in use. A kind this server does not know, or one that is not active, takes no
+// new query.
+func Candidates(w Who, grants []store.SourceGrant) []store.SourceGrant {
+	var mine []store.SourceGrant
+	for _, g := range grants {
+		if (w.Admin && KindUsable(g.Kind)) || w.matches(g) {
+			mine = append(mine, g)
+		}
+	}
+	return mine
+}
+
+// GrantRank orders the kinds of grantee when two grants cover a query alike: the lower rank wins.
+func GrantRank(kind string) int { return kindRank(kind) }
 
 // ForAnyDrop is the grants a public drop may bind to: those not kept to restricted and private drops.
 func ForAnyDrop(grants []store.SourceGrant) []store.SourceGrant {

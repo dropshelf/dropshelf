@@ -172,6 +172,8 @@ func listedKind(m client.ListedQuery) string {
 		return "this drop's documents"
 	case kindMCP:
 		return "MCP server"
+	case kindHTTP:
+		return "API"
 	}
 	return m.Kind + " source"
 }

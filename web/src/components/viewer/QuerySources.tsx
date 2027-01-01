@@ -1,11 +1,11 @@
 import { useQuery } from '@tanstack/react-query'
-import { ArrowUpRight, Box, ChevronDown, ChevronUp, Database, FileCode, Files, Server } from 'lucide-react'
+import { ArrowUpRight, Box, Braces, ChevronDown, ChevronUp, Database, FileCode, Files, Server } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { ApiError, detailOf, problemOf } from '../../api/client'
 import { useMemberSources } from '../../api/connections'
 import type { useDropQueries } from '../../api/connectors'
 import type { Drop, DropQuery, QueryStateName } from '../../api/types'
-import { bindingCell, driverName, kindWord, plural, sourceKind } from '../../lib/connectors'
+import { bindingCell, callOf, callWords, driverName, kindWord, plural, sourceKind } from '../../lib/connectors'
 import { relative } from '../../lib/expiry'
 import Badge from '../ui/Badge'
 import Button from '../ui/Button'
@@ -50,6 +50,9 @@ function useQueriesFile(slug: string, deployId: string | undefined, enabled: boo
 function whoRuns(q: DropQuery): string {
   if (q.docs) return 'reads this drop’s documents'
   if (q.tool) return `calls ${q.tool}`
+  const call = callOf(q)
+  // A call on an API runs on the source's own credential, under a grant, as a statement does.
+  if (call) return `calls ${callWords(call)} · runs under ${bindingCell(q.boundTo)}`
   return `runs under ${bindingCell(q.boundTo)}`
 }
 
@@ -174,16 +177,17 @@ export default function QuerySources({ drop, queries, list, wanted, wantedGone, 
         const mcp = !own && (src ? src.kind === 'mcp' : qs.some((q) => !!q.tool))
         // A kind this version does not know is named by its kind, never drawn as a database.
         const other = !own && !!src && sourceKind(src) === 'other'
+        const api = !own && (src ? sourceKind(src) === 'http' : qs.some((q) => !!callOf(q)))
         const worst = stateLook[worstState(qs)]
         return (
           <section key={name} aria-label={title} className="grid gap-1.5">
             <div className="flex items-center gap-2 pt-0.5">
               <span aria-hidden="true" className="grid size-[22px] shrink-0 place-items-center rounded-sm bg-sunken text-text-muted shadow-[inset_0_0_0_1px_var(--line)]">
-                {own ? <Files className="size-[13px]" /> : mcp ? <Server className="size-[13px]" /> : other ? <Box className="size-[13px]" /> : <Database className="size-[13px]" />}
+                {own ? <Files className="size-[13px]" /> : mcp ? <Server className="size-[13px]" /> : api ? <Braces className="size-[13px]" /> : other ? <Box className="size-[13px]" /> : <Database className="size-[13px]" />}
               </span>
               <b className="min-w-0 truncate text-label font-medium">{title}</b>
               {/* The icon's word for a screen reader, unless the driver or the title already says it. */}
-              {!own && !other && !(mcp && src) && <span className="sr-only">{mcp ? 'MCP server' : 'Database'}</span>}
+              {!own && !other && !(mcp && src) && !(api && src) && <span className="sr-only">{mcp ? 'MCP server' : api ? 'HTTP API' : 'Database'}</span>}
               {src && !own && <span className="shrink-0 font-mono text-xs whitespace-nowrap text-text-muted">{other ? kindWord(src.kind) : driverName(src.driver)}</span>}
               <Badge tone={worst.tone} className="ml-auto">
                 {worst.word}
@@ -229,6 +233,7 @@ function FileLine({ version }: { version?: number }) {
 function Inspector({ q, file, version }: { q: DropQuery; file: ReturnType<typeof useQueriesFile>; version?: number }) {
   const stopped = q.listing?.denied
   const r = q.runs7d
+  const call = callOf(q)
   return (
     <div id={`query-yaml-${q.name}`} role="region" aria-label={`The query ${q.name}`} className="mb-1.5 grid gap-2.5 rounded-b-md bg-sunken p-2.5 shadow-[inset_0_0_0_1px_var(--line)]">
       <Badge tone={stopped ? 'danger' : 'ai'} className="justify-self-start">
@@ -253,6 +258,12 @@ function Inspector({ q, file, version }: { q: DropQuery; file: ReturnType<typeof
           <>
             <dt>Tool</dt>
             <dd className="font-mono">{q.tool}</dd>
+          </>
+        )}
+        {call && (
+          <>
+            <dt>Call</dt>
+            <dd className="font-mono">{callWords(call)}</dd>
           </>
         )}
         <dt>Runs in 7 days</dt>
@@ -322,12 +333,13 @@ export function AskQueries({ drop, list, own, wanted }: { drop: Drop; list: Drop
         const mcp = !isSaved && !docsSource && (src ? src.kind === 'mcp' : !!first.tool)
         const title = isSaved ? (first.docs?.collection ?? '') : docsSource ? docsSourceName : first.source
         const other = !isSaved && !docsSource && !!src && sourceKind(src) === 'other'
-        const kind = isSaved ? 'Saved data' : docsSource ? '' : other ? kindWord(src.kind) : src ? driverName(src.driver) : mcp ? 'MCP server' : 'Database'
+        const api = !isSaved && !docsSource && (src ? sourceKind(src) === 'http' : !!callOf(first))
+        const kind = isSaved ? 'Saved data' : docsSource ? '' : other ? kindWord(src.kind) : src ? driverName(src.driver) : mcp ? 'MCP server' : api ? 'HTTP API' : 'Database'
         return (
           <section key={g} aria-label={title}>
             <div className="flex items-center gap-2 pt-0.5 pb-1">
               <span aria-hidden="true" className="grid size-[22px] shrink-0 place-items-center rounded-sm bg-sunken text-text-muted shadow-[inset_0_0_0_1px_var(--line)]">
-                {isSaved || docsSource ? <Files className="size-[13px]" /> : mcp ? <Server className="size-[13px]" /> : other ? <Box className="size-[13px]" /> : <Database className="size-[13px]" />}
+                {isSaved || docsSource ? <Files className="size-[13px]" /> : mcp ? <Server className="size-[13px]" /> : api ? <Braces className="size-[13px]" /> : other ? <Box className="size-[13px]" /> : <Database className="size-[13px]" />}
               </span>
               <b className="min-w-0 truncate text-xs font-medium">{title}</b>
               {kind && <span className="shrink-0 text-[11px] whitespace-nowrap text-text-muted">{kind}</span>}

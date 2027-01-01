@@ -178,6 +178,16 @@ services:
     command: ["demo", "mcp-server"]
     read_only: true
 
+  # A demo JSON API for trying sources that call an API: an admin adds http://demo-api:8091 as a
+  # source with the bearer token demo-api, ticked as on the private network, since it answers from
+  # inside the Compose network. dropshelf-server demo install registers it as the source demo-api
+  # for the demo-status drop. It is the app image running another verb, and it keeps nothing.
+  demo-api:
+    profiles: ["dex"]
+    image: ghcr.io/dropshelf/dropshelf:dev
+    command: ["demo", "api-server"]
+    read_only: true
+
   dropshelf-dex:
     profiles: ["dex"]
     build:
@@ -196,6 +206,8 @@ services:
       # install, which registers the tracker, runs after up has returned.
       demo-mcp:
         condition: service_started
+      demo-api:
+        condition: service_started
     environment:
       DROPSHELF_CONFIG: /config/config.yaml
       DROPSHELF_DATABASE_URL: postgres://dropshelf:dropshelf@postgres:5432/dropshelf?sslmode=disable
@@ -209,6 +221,9 @@ services:
       DROPSHELF_CONNECTOR_DEMO: reader
       # The demo tracker: dropshelf-server demo install registers it as the MCP source demo-tracker.
       DROPSHELF_DEMO_TRACKER_URL: http://demo-mcp:8090/tracker/mcp
+      # The demo API: dropshelf-server demo install registers it as the source demo-api, with the
+      # token demo api-server takes.
+      DROPSHELF_DEMO_API_URL: http://demo-api:8091
       AWS_ACCESS_KEY_ID: dropshelf
       AWS_SECRET_ACCESS_KEY: dropshelf-secret
     volumes:

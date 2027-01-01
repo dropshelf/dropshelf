@@ -28,7 +28,7 @@ that explains it.
 | Editor | A person added to a drop who can upload and publish its versions, rename it, extend its retention and manage its data. An editor cannot change who sees the drop or delete it. See [Share a drop](/docs/use/share). |
 | Expire | What a drop does when its retention ends: its address stops working and anyone may take its name. See [Retention](/docs/use/retention). |
 | Forever | The retention that never ends, so the drop never expires. Your admin decides whether members may choose it. See [Retention](/docs/use/retention). |
-| Grant | Permission an admin gives one person, or everyone, to use a connector source, with what they may read. In the API, a person added to a drop with a role is also a grant. See [Company data](/docs/use/company-data). |
+| Grant | Permission an admin gives one person, or everyone, to use a connector source, with what they may read: schemas and tables on a database, methods and paths on a JSON API. In the API, a person added to a drop with a role is also a grant. See [Company data](/docs/use/company-data). |
 | Instance | One installation of dropshelf for one organisation, with its own dashboard address. See [Self-host](/docs/self-host). |
 | Like | A reaction any member who can open a drop can add. Everyone who can see the drop sees its count. |
 | Link | The tie between a folder and a drop that the CLI keeps in the folder's `.dropshelf` directory. See [The dropshelf CLI](/docs/agents/cli). |
@@ -44,14 +44,14 @@ that explains it.
 | Private | The visibility that opens a drop to its owner and admins alone. An admin turns private drops on. See [Share a drop](/docs/use/share). |
 | Public | The visibility that opens a drop to every member. It is the default. See [Share a drop](/docs/use/share). |
 | Published version | The version a drop's address serves. One version is published at a time. See [Versions and drafts](/docs/use/versions). |
-| Query | A named SQL `SELECT` a drop declares in `_dropshelf/queries.yaml` and its pages run through a connector. See [Company data](/docs/use/company-data). |
+| Query | A named read that a drop declares in `_dropshelf/queries.yaml` and its pages run through a connector: a SQL `SELECT`, a tool call on an MCP server or a call on a JSON API. See [Company data](/docs/use/company-data). |
 | Reaper | The background task that expires drops, purges deleted ones and removes versions beyond the kept counts. See [How dropshelf works](/docs/reference/project/architecture). |
 | Reserved name | An address no drop may take, such as `www` or `admin`. See [Set limits and retention](/docs/self-host/configure/limits-and-retention). |
 | Restricted | The visibility that opens a drop to its owner, admins and the people added to it. See [Share a drop](/docs/use/share). |
 | Retention | How long a drop lives after its last publish before it expires, in whole days, or Forever. See [Retention](/docs/use/retention). |
 | Shared collection | A collection whose documents anyone who can open the drop may change, not only their creator. The drop's owner or an editor shares it. See [Build on the drop platform](/docs/agents/platform). |
 | Slug | A drop's address label, the `<slug>` in `<slug>.drop.example.com`. The dashboard calls it **Address**, and the API and the CLI `slug`. See [Publish a drop](/docs/use/publish). |
-| Source | A database an admin connected for company data, which a drop's queries name. See [Company data](/docs/use/company-data). |
+| Source | A database, an MCP server or a JSON API an admin connected for company data, which a drop's queries name. See [Company data](/docs/use/company-data). |
 | Spool | The directory where an upload waits while the server deploys it. See [Troubleshoot dropshelf](/docs/self-host/operate/troubleshooting). |
 | Storage | The bytes your drops' published versions hold, shown beside **Drops** in the dashboard's sidebar. Kept versions and drafts do not count. See [Limits](/docs/reference/limits#per-member). |
 | Token | A personal access token: a secret that lets a script, a CI job or an agent act as you. Every token expires and you can revoke it. See [Tokens](/docs/use/tokens). |

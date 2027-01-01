@@ -57,6 +57,9 @@ services:
   demo-mcp:
     image: ghcr.io/dropshelf/dropshelf:load
 
+  demo-api:
+    image: ghcr.io/dropshelf/dropshelf:load
+
   dropshelf-dex:
     image: ghcr.io/dropshelf/dropshelf:load
     depends_on:

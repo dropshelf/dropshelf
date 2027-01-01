@@ -148,8 +148,14 @@ The installer skips names already in use and demos that need features you have t
 | Photo uploads | `demo-photo-wall` | Both `config.platform.db.enabled` and `config.platform.assets.enabled` |
 | Postgres | `demo-signups` | `config.connectors.enabled`, `demo.warehouseURL` and the password in `DROPSHELF_CONNECTOR_DEMO` |
 | MCP | `demo-issues` | `config.connectors.enabled` and the demo tracker's URL in `DROPSHELF_DEMO_TRACKER_URL` |
+| JSON API | `demo-status` | `config.connectors.enabled` and the demo API's URL in `DROPSHELF_DEMO_API_URL` |
 
-For either data demo, [turn on connectors](/docs/self-host/configure/features#connectors) and
+The demo API is `dropshelf-server demo api-server`, which serves fictional data behind a token that
+is public. For an address that begins with `http://`, also set `config.connectors.http.allowHTTP`.
+The installer marks the source as on your private network, so leave
+`config.connectors.http.allowPrivate` on.
+
+For a data demo, [turn on connectors](/docs/self-host/configure/features#connectors) and
 add the demo's environment variable to the Secret named by `secrets.existingSecret`.
 Keep the password out of `demo.warehouseURL`.
 

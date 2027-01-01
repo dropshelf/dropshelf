@@ -5,7 +5,7 @@ export class DropshelfError extends Error {
   status: number
   title: string
   detail: string
-  /** a short, stable word for the refusal where it has one, such as blocked, bad_parameter or tool_error; empty otherwise */
+  /** a short, stable word for the refusal where it has one, such as blocked, bad_parameter or tool_error; for a call an API did not answer with a result, credential_refused, upstream_refused, upstream_redirect, upstream_failed, not_json, address_refused or upstream_busy; empty otherwise */
   code: string
   /** set by subscribe and sync: 'unauthenticated' when the credential is gone, 'refused' for 400, 403 or 404 */
   reason?: 'unauthenticated' | 'refused'
@@ -92,12 +92,12 @@ export type QueryResult = {
   objects(): Record<string, unknown>[]
 }
 
-/** A named tool call's answer: what the tool returned, whose access ran it, when it was read and how long it is cached. */
+/** A named call's answer, from a tool on an MCP server or from an API: what came back, whose access ran it, when it was read and how long it is cached. */
 export type CallResult = {
-  /** What the tool returned: its structured content, or its text as JSON when it is JSON, or that text. */
+  /** What the tool returned: its structured content, or its text as JSON when it is JSON, or that text. For a call on an API: its JSON answer, after the query's pick and fields. */
   result: unknown
-  /** Whose access ran the call: viewer for the visitor's own connection, none for a server that asks nobody to sign in, or another word the server gives. */
-  access: 'viewer' | 'none' | (string & {})
+  /** Whose access ran the call: viewer for the visitor's own connection, none for a server that asks nobody to sign in, or another word the server gives. Absent for a call on an API, which runs with the source's own credential. */
+  access?: 'viewer' | 'none' | (string & {})
   fetchedAt: string
   cachedUntil: string
   /** The result, when it is a list of objects; throws a TypeError otherwise. */
@@ -106,7 +106,7 @@ export type CallResult = {
 
 /** A connector source the drop reads through its named queries. */
 export interface Connection {
-  /** Runs a named query. A statement answers a QueryResult; for a tool call, ask for run<CallResult>(...). */
+  /** Runs a named query. A statement answers a QueryResult; for a tool call or a call on an API, ask for run<CallResult>(...). */
   run<R extends QueryResult | CallResult = QueryResult>(name: string, params?: Record<string, string | number | boolean | null | undefined>, opts?: Opts): Promise<R>
 }
 

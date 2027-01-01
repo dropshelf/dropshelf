@@ -5,7 +5,7 @@ import { detailOf } from '../../api/client'
 import { useDecideQuery, useListingDenial, useQueryNote, useRecheck } from '../../api/connectors'
 import type { ConnectorSource, QueryApproval } from '../../api/types'
 import { relative } from '../../lib/expiry'
-import { NOTE_MAX, bindingSentence, listWords, mcpConfigOf, noteLength, plural, queryKey, refKey, runsWith, shortMs, sourcePath, whoName } from '../../lib/connectors'
+import { NOTE_MAX, bindingSentence, callOf, callWords, type CallRequest, listWords, mcpConfigOf, noteLength, plural, queryKey, refKey, runsWith, shortMs, sourcePath, whoName } from '../../lib/connectors'
 import { policyUI } from '../../lib/extend'
 import Button from '../ui/Button'
 import CopyButton from '../ui/CopyButton'
@@ -220,6 +220,8 @@ export default function QueryOverlay({
     document.addEventListener('keydown', onKey)
     return () => document.removeEventListener('keydown', onKey)
   })
+  const call = callOf(q)
+
   async function storeNote(): Promise<boolean> {
     setNoteError('')
     if (noteLength(note) > NOTE_MAX) return false
@@ -472,6 +474,7 @@ export default function QueryOverlay({
             </p>
           </section>
         )}
+        {call && <CallBlocks name={q.name} call={call} />}
         {/* A statement only: a query with none to show, such as one of a kind this version does not know, shows no empty block. */}
         <section className="space-y-2" hidden={!!q.tool || !!q.docs || !q.sql}>
           <div className="flex items-center justify-between">
@@ -534,5 +537,55 @@ export default function QueryOverlay({
         </section>
       </div>
     </Overlay>
+  )
+}
+
+const block = 'overflow-x-auto rounded-md bg-sunken px-3.5 py-3 font-mono text-xs leading-5 text-text shadow-[inset_0_0_0_1px_var(--line)] focus-ring'
+
+/**
+ * CallBlocks is the request a query on an API sends, where a statement shows its SQL: the method and
+ * path, then the query string and the body as the queries file holds them, then what narrows the
+ * answer. A part the call does not have is not drawn.
+ */
+function CallBlocks({ name, call }: { name: string; call: CallRequest }) {
+  const code = (title: string, text: string) => (
+    <section className="space-y-2">
+      <div className="flex items-center justify-between">
+        <h3 className="text-label font-semibold">{title}</h3>
+        {/* A window can hold three of these, so each says what it copies. */}
+        <CopyButton text={text} label={`Copy ${title.toLowerCase()}`} />
+      </div>
+      {/* A region that scrolls sideways takes the focus, so the keyboard can scroll it (WCAG 2.1.1). */}
+      {/* eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex */}
+      <pre role="region" aria-label={`${title} of ${name}`} tabIndex={0} className={block}>
+        {text}
+      </pre>
+    </section>
+  )
+  const has = (v?: Record<string, unknown>) => !!v && Object.keys(v).length > 0
+  return (
+    <>
+      {code('Call', callWords(call))}
+      {/* The server's text is shown where it sent one: a number wider than a browser holds is there as it was written. */}
+      {has(call.query) && code('Query', call.queryText ?? JSON.stringify(call.query, null, 2))}
+      {/* A body that is sent is shown, also an empty one: it is what the API receives. */}
+      {call.body !== undefined && call.body !== null && code('Body', call.bodyText ?? JSON.stringify(call.body, null, 2))}
+      {(call.pick || (call.fields ?? []).length > 0) && (
+        <dl className="grid grid-cols-[minmax(0,160px)_minmax(0,1fr)] gap-x-6 gap-y-1.5 text-label [&_dd]:min-w-0 [&_dd]:font-mono [&_dd]:break-words [&_dt]:text-text-muted">
+          {call.pick && (
+            <>
+              <dt>Pick</dt>
+              <dd>{call.pick}</dd>
+            </>
+          )}
+          {(call.fields ?? []).length > 0 && (
+            <>
+              <dt>Fields</dt>
+              <dd>{(call.fields ?? []).join(', ')}</dd>
+            </>
+          )}
+        </dl>
+      )}
+    </>
   )
 }

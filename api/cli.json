@@ -814,9 +814,39 @@
               "usage": "for an MCP server: the tool's arguments as a JSON object"
             },
             {
+              "name": "--body",
+              "value": true,
+              "usage": "for --path with --method POST: the body as a JSON object"
+            },
+            {
+              "name": "--fields",
+              "value": true,
+              "usage": "for --path: the keys to keep of the answer, or of each item of a list, separated by commas"
+            },
+            {
+              "name": "--method",
+              "value": true,
+              "usage": "for --path: GET (the default) or POST"
+            },
+            {
               "name": "--param",
               "value": true,
               "usage": "for --sql: a :name placeholder's value, as name=value; repeat for each"
+            },
+            {
+              "name": "--path",
+              "value": true,
+              "usage": "for an API: the call's path, added to the source's base address"
+            },
+            {
+              "name": "--pick",
+              "value": true,
+              "usage": "for --path: a dotted path into the answer, such as data.items; the rest is dropped"
+            },
+            {
+              "name": "--query",
+              "value": true,
+              "usage": "for --path: one name=value of the query string; repeat for each, and repeat a name to send it more than once"
             },
             {
               "name": "--sql",

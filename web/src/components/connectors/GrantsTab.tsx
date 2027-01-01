@@ -67,6 +67,9 @@ export default function GrantsTab({ fixed }: { fixed?: string }) {
     [sources.data],
   )
   const rows = all.filter((r) => (!source || r.source === source) && (!who || refKey(r.grant) === who))
+  const kindOf = (name: string) => sources.data?.find((x) => x.name === name)?.kind
+  // With one source on the page, its own or chosen in the filter, the column says what its kind's grants admit.
+  const fixedKind = fixed || source ? kindOf(fixed ?? source) : undefined
   const filtered = !fixed && !!(source || who)
   const grantees = sortGrants(
     all
@@ -160,8 +163,8 @@ export default function GrantsTab({ fixed }: { fixed?: string }) {
       {noSources && (
         <EmptyState
           icon={<Database aria-hidden="true" />}
-          title="No databases yet"
-          help="A grant is given on a database."
+          title="No databases or APIs yet"
+          help="A grant is given on a database or an HTTP API."
           action={<Button onClick={() => navigate('/admin/connectors/new')}>Add database</Button>}
         />
       )}
@@ -195,7 +198,7 @@ export default function GrantsTab({ fixed }: { fixed?: string }) {
           <EmptyState
             icon={<Users aria-hidden="true" />}
             title="No grants yet"
-            help="Only admins can use your databases until you add a grant."
+            help="Only admins can use your sources until you add a grant."
             action={<Button onClick={() => openWindow({ new: '' })}>Add grant</Button>}
           />
         ) : (
@@ -209,7 +212,7 @@ export default function GrantsTab({ fixed }: { fixed?: string }) {
               <tr>
                 {!fixed && <th scope="col" className={th}>Source</th>}
                 <th scope="col" className={th}>Who</th>
-                <th scope="col" className={th}>What they may read</th>
+                <th scope="col" className={th}>{fixedKind === 'http' ? 'What they may call' : 'What they may read'}</th>
                 <th scope="col" className={th}>Rules</th>
                 <th scope="col" className={`${th} text-right`}>Queries</th>
               </tr>
@@ -248,7 +251,7 @@ export default function GrantsTab({ fixed }: { fixed?: string }) {
                         </div>
                       </div>
                     </td>
-                    <td className={cn('px-3 py-1.5 text-label', fold.meta)}>{scopeWords(r.grant)}</td>
+                    <td className={cn('px-3 py-1.5 text-label', fold.meta)}>{scopeWords(r.grant, kindOf(r.source))}</td>
                     <td className={cn('px-3 py-1.5 text-label', fold.meta)} aria-label={`${policyUI(r.grant.policy).title}; ${r.grant.visibility === 'restricted' ? 'restricted and private drops only' : 'any drop'}`}>
                       <span className="block">{policyUI(r.grant.policy).title}</span>
                       <span className="flex items-center gap-1 text-xs text-text-muted">

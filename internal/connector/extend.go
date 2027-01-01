@@ -164,6 +164,13 @@ func PolicyNames() []string {
 	return append([]string{store.PolicyOpen}, out...)
 }
 
+// ViewerParamIsList reports whether the visitor parameter named name is filled with a list of
+// strings rather than one value.
+func ViewerParamIsList(name string) bool {
+	p, ok := viewerParams[name]
+	return ok && p.List
+}
+
 // ViewerParamNames are the visitor parameters a new deploy may use, sorted.
 func ViewerParamNames() []string {
 	out := make([]string, 0, len(viewerParams))

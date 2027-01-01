@@ -35,6 +35,7 @@ type Demo struct {
 	NeedsAssets     bool
 	NeedsConnectors bool // requires the demo warehouse
 	NeedsTracker    bool // requires the demo MCP tracker
+	NeedsAPI        bool // requires the demo JSON API
 	Docs            []Doc
 	Shared          []string
 	Related         []string // links to other examples, besides the shared link to Welcome
@@ -49,7 +50,7 @@ const queriesFile = "_dropshelf/queries.yaml"
 // ListsDocuments reports whether the demo lists queries on the documents its own page saves. Such
 // a demo needs no source an admin sets up, and works without its queries.
 func (d Demo) ListsDocuments() bool {
-	if d.NeedsConnectors || d.NeedsTracker {
+	if d.NeedsConnectors || d.NeedsTracker || d.NeedsAPI {
 		return false
 	}
 	_, err := fs.Stat(files, "sites/"+d.ID()+"/"+queriesFile)

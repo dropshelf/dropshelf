@@ -117,6 +117,10 @@
       "description": "Sources that are MCP servers."
     },
     {
+      "key": "connectors.http",
+      "description": "Sources that are JSON APIs a drop reads over HTTP."
+    },
+    {
       "key": "cache",
       "description": "The drop host's object cache on disk and its manifest cache in memory."
     },
@@ -952,6 +956,27 @@
       "type": "boolean",
       "default": false,
       "description": "Whether an admin may connect an MCP server at an `http://` address. Off, a source's address must be `https://`. Turn it on only for servers inside your own network that are served without TLS: members' tokens are sent to the address as they are."
+    },
+    {
+      "key": "connectors.http.allowHTTP",
+      "env": "DROPSHELF_CONNECTORS_HTTP_ALLOW_HTTP",
+      "type": "boolean",
+      "default": false,
+      "description": "Whether an admin may connect an API at an `http://` address. Off, a source's base address must be `https://`. Turn it on only for APIs inside your own network that are served without TLS: the source's credential is sent to the address as it is."
+    },
+    {
+      "key": "connectors.http.allowPrivate",
+      "env": "DROPSHELF_CONNECTORS_HTTP_ALLOW_PRIVATE",
+      "type": "boolean",
+      "default": true,
+      "description": "Whether an admin may mark a source as inside your network, which lets it reach private addresses. Off, a source at a private address is refused whatever it was saved with. Loopback, link-local and cloud metadata addresses are refused either way."
+    },
+    {
+      "key": "connectors.http.maxResponseBytes",
+      "env": "DROPSHELF_CONNECTORS_HTTP_MAX_RESPONSE_BYTES",
+      "type": "size",
+      "default": "8MB",
+      "description": "The most read from an API's answer, after decompression and before a query narrows it, at most `50MB`. A source's own limit caps what is returned after that."
     },
     {
       "key": "cache.dir",

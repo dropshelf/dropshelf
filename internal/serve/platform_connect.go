@@ -61,7 +61,9 @@ func (p *Platform) connect(w http.ResponseWriter, r *http.Request) {
 	switch state {
 	case store.QueryApproved:
 	case store.QueryPending:
-		if !manager {
+		// A drop's editor may run what waits on the version's own preview address, unless the
+		// query's kind says it runs for nobody until an admin has seen it.
+		if !manager || !connector.RunsWhileWaiting(q, src) {
 			WriteProblemCode(w, r, http.StatusForbidden, "pending", "Waiting for approval",
 				fmt.Sprintf("Query %s is waiting for approval by an admin, so it cannot show data yet.", name))
 			return
@@ -138,8 +140,13 @@ func (p *Platform) runFailure(w http.ResponseWriter, r *http.Request, manager, o
 		WriteProblemCode(w, r, http.StatusUnprocessableEntity, "too_large", "Too many rows",
 			fmt.Sprintf("Query %s returned more than %d rows; aggregate it or add a LIMIT.", name, src.MaxRows))
 	case f == connector.FailedTooLarge:
-		WriteProblemCode(w, r, http.StatusUnprocessableEntity, "too_large", "Answer too large",
-			fmt.Sprintf("Query %s's answer is larger than %d bytes; ask for less.", name, src.MaxBytes))
+		detail := fmt.Sprintf("Query %s's answer is larger than %d bytes; ask for less.", name, src.MaxBytes)
+		// Stopped by what the server reads, the source's own limit was never reached: name the one that was.
+		var read *connector.ReadLimitError
+		if errors.As(err, &read) {
+			detail = fmt.Sprintf("Query %s's answer is larger than the %d bytes this server reads of one answer from an API; ask the API for less.", name, read.Limit)
+		}
+		WriteProblemCode(w, r, http.StatusUnprocessableEntity, "too_large", "Answer too large", detail)
 	case f == connector.FailedSource:
 		detail := fmt.Sprintf("Source %s could not answer query %s.", src.Name, name)
 		if manager {
@@ -151,6 +158,8 @@ func (p *Platform) runFailure(w http.ResponseWriter, r *http.Request, manager, o
 			detail += said + se.Msg
 		}
 		WriteProblemCode(w, r, http.StatusBadGateway, "source_failed", "Source failed", detail)
+	case f == connector.FailedUpstream:
+		p.upstreamFailure(w, r, src, err)
 	case f == connector.FailedToolNotAllowed:
 		// The source does not let a drop call this tool: it is not on its list, or it does not say
 		// that it only reads. Which, is the drop's managers' to see.
@@ -186,6 +195,21 @@ func (p *Platform) runFailure(w http.ResponseWriter, r *http.Request, manager, o
 	default:
 		p.connectFailure(w, r, manager, err)
 	}
+}
+
+// upstreamFailure answers a call an API did not answer with a result. A visitor is told which way it
+// failed and the status, never what the API said: that can name what it holds.
+func (p *Platform) upstreamFailure(w http.ResponseWriter, r *http.Request, src *store.ConnectorSource, err error) {
+	var ue *connector.UpstreamError
+	if !errors.As(err, &ue) {
+		p.connectFailure(w, r, false, err)
+		return
+	}
+	status, code, title, detail, retry := ue.Told(src.Name)
+	if retry > 0 {
+		w.Header().Set("Retry-After", strconv.Itoa(int(math.Ceil(retry.Seconds()))))
+	}
+	WriteProblemCode(w, r, status, code, title, detail)
 }
 
 func (p *Platform) connectFailure(w http.ResponseWriter, r *http.Request, manager bool, err error) {

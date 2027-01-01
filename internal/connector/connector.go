@@ -10,6 +10,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"sort"
 	"sync"
 	"time"
@@ -142,6 +143,18 @@ var (
 	ErrTooLarge    = errors.New("connector: the query's answer is larger than the source allows")
 	ErrNotReadOnly = errors.New("connector: only a single SELECT (or WITH ... SELECT) is accepted")
 )
+
+// ReadLimitError is ErrTooLarge for an answer the server stopped reading at a limit of its own,
+// before the source's limit on what is kept came into it. Limit is that limit, in bytes, so the
+// failure can name the limit that was passed.
+type ReadLimitError struct{ Limit int64 }
+
+func (e *ReadLimitError) Error() string {
+	return fmt.Sprintf("connector: the answer is larger than the %d bytes this server reads of one", e.Limit)
+}
+
+// Is makes a ReadLimitError an ErrTooLarge to everything that only asks whether an answer was too large.
+func (e *ReadLimitError) Is(target error) bool { return target == ErrTooLarge }
 
 // DeniedFunctionError is a query whose plan calls a denied function: the lexer's check found
 // nothing, and the database's own plan did (design section 8.4).

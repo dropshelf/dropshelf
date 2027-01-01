@@ -31,6 +31,7 @@ import (
 	"github.com/dropshelf/dropshelf/internal/config"
 	"github.com/dropshelf/dropshelf/internal/connector"
 	"github.com/dropshelf/dropshelf/internal/connector/dockind"
+	"github.com/dropshelf/dropshelf/internal/connector/httpkind"
 
 	// The connector drivers register themselves (connectors design 2026-10-26 section 12).
 	"github.com/dropshelf/dropshelf/internal/connector/mcpkind"
@@ -42,6 +43,7 @@ import (
 	"github.com/dropshelf/dropshelf/internal/mcpserver"
 	"github.com/dropshelf/dropshelf/internal/oauth"
 	"github.com/dropshelf/dropshelf/internal/obs"
+	"github.com/dropshelf/dropshelf/internal/outbound"
 	"github.com/dropshelf/dropshelf/internal/reaper"
 	"github.com/dropshelf/dropshelf/internal/retention"
 	"github.com/dropshelf/dropshelf/internal/serve"
@@ -531,6 +533,9 @@ func Build(ctx context.Context, cfg *config.Config, log *slog.Logger) (*App, err
 		// Sources that are MCP servers: members' own connections, and the calls made on them.
 		mcpClient = &mcpkind.Client{Store: st, Sealer: connectors.Sealer(), Now: now, AllowHTTP: cfg.Connectors.MCP.AllowHTTP}
 		mcpkind.Setup(mcpkind.Options{Client: mcpClient, PublicURL: cfg.Server.PublicBaseURL, AllowHTTP: cfg.Connectors.MCP.AllowHTTP})
+		// Sources that are JSON APIs: every call leaves through the address rule, with the source's
+		// sealed credential.
+		httpkind.Setup(HTTPKindOptions(cfg, connectors.Sealer()))
 		// Queries on a drop's own documents read them from the store.
 		dockind.Setup(dockind.Options{Docs: DocsStore(cfg, st), Users: st.Users()})
 		connURL, connChan = pg.URL(), pg.ConnectorsChannel()
@@ -1086,4 +1091,12 @@ func linkSessionTTL(cfg *config.Config) time.Duration {
 		return 0
 	}
 	return cfg.Auth.BrowserLinks.SessionTTL.D()
+}
+
+// HTTPKindOptions is what sources that are JSON APIs run with under cfg: a client held to the
+// instance's connectors.http settings, and the sealer that opens their credentials.
+func HTTPKindOptions(cfg *config.Config, sealer *connector.Sealer) httpkind.Options {
+	h := cfg.Connectors.HTTP
+	return httpkind.Options{Sealer: sealer, Client: &httpkind.Client{Rule: outbound.Rule{AllowPrivate: h.AllowPrivate}, AllowHTTP: h.AllowHTTP, AllowPrivate: h.AllowPrivate,
+		MaxResponseBytes: int64(h.MaxResponseBytes), Version: version.Version}}
 }

@@ -1,11 +1,13 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"strconv"
 	"strings"
@@ -428,6 +430,15 @@ func (h *handlers) testConnectorSource(w http.ResponseWriter, r *http.Request) {
 		h.connectorErr(w, r, err)
 		return
 	}
+	if asked(src) {
+		res, err := h.Admin.TestSource(r.Context(), src.ID)
+		if err != nil {
+			writeErr(w, r, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, testOut(res))
+		return
+	}
 	if src.Kind != sqlKind {
 		if !isMCP(src) {
 			noCatalog(w, r)
@@ -525,7 +536,36 @@ func (h *handlers) listConnectorMembers(w http.ResponseWriter, r *http.Request) 
 }
 
 func testOut(res admin.TestResult) map[string]any {
-	return map[string]any{"ok": res.OK, "error": res.Error, "relations": res.Relations, "covered": res.Covered, "roleWider": res.RoleWider}
+	out := map[string]any{"ok": res.OK, "error": res.Error, "relations": res.Relations, "covered": res.Covered, "roleWider": res.RoleWider}
+	// A source that is asked rather than read: the status it answered with, when it answered, and
+	// how long that took.
+	if res.Status != 0 {
+		out["status"] = res.Status
+	}
+	if res.Took != 0 {
+		out["tookMs"] = res.Took.Milliseconds()
+	}
+	return out
+}
+
+// asked reports whether src's kind is tested by asking the source something, with no catalog.
+func asked(src *store.ConnectorSource) bool {
+	k, err := connector.KindOf(src)
+	if err != nil {
+		return false
+	}
+	_, ok := k.(connector.Tester)
+	return ok
+}
+
+// tried reports whether src's kind runs a call no drop declares, for a member trying one.
+func tried(src *store.ConnectorSource) bool {
+	k, err := connector.KindOf(src)
+	if err != nil {
+		return false
+	}
+	_, ok := k.(connector.Tried)
+	return ok
 }
 
 // testConnectorFields is Test connection on the editor's typed fields, before a new source's first
@@ -652,6 +692,8 @@ type ApprovalRowRepr struct {
 	Stats7d    QueryStatsRepr   `json:"stats7d"`
 	// Listing is set for a query the drop's live version lists for members' agents.
 	Listing *ListingRepr `json:"listing,omitempty"`
+	// Request is the request a query on a source that is an API sends.
+	Request json.RawMessage `json:"request,omitempty"`
 }
 
 type ApprovalDropRepr struct {
@@ -774,6 +816,7 @@ func (h *handlers) listQueryApprovals(w http.ResponseWriter, r *http.Request) {
 			// A read of the drop's own documents runs under no grant either.
 			row.Docs, row.BoundTo = docsShown(a.Docs), []store.GrantRef{}
 		}
+		row.Request = callShown(a.Request)
 		row.Drop.ID, row.Drop.Slug = a.DropID, a.DropSlug
 		row.Source.ID, row.Source.Name = a.SourceID, a.SourceName
 		items = append(items, row)
@@ -857,6 +900,11 @@ type memberSourceRepr struct {
 	// Allow is which tools a drop may call (readonly or listed) and Auth how members sign in.
 	Allow string `json:"allow,omitempty"`
 	Auth  string `json:"auth,omitempty"`
+	// BaseURL, Note and Docs are what a source that is an API says of itself: where its calls go,
+	// and what the admin wrote for whoever writes them.
+	BaseURL string `json:"baseUrl,omitempty"`
+	Note    string `json:"note,omitempty"`
+	Docs    string `json:"docs,omitempty"`
 	// The source's limits a query is held to, so it can be written within them: how long an answer
 	// is cached when the query says nothing, the shortest cache a query may ask for, and the most rows
 	// an answer may have.
@@ -932,6 +980,7 @@ func (h *handlers) listMemberSources(w http.ResponseWriter, r *http.Request) {
 	for _, s := range srcs {
 		item := memberSourceRepr{Name: s.Source.Name, Kind: s.Source.Kind, Driver: s.Source.Driver, Scope: s.Scope, Grants: withoutNotes(s.Grants),
 			CacheDefault: shortDuration(s.Source.CacheDefault), CacheMin: shortDuration(s.Source.CacheMin), MaxRows: s.Source.MaxRows}
+		item.BaseURL, item.Note, item.Docs = s.About.Address, s.About.Note, s.About.Docs
 		if isMCP(&s.Source) {
 			cfg, err := mcpkind.StoredConfig(s.Source.Config)
 			if err != nil {
@@ -1000,6 +1049,14 @@ func (h *handlers) describeMemberSource(w http.ResponseWriter, r *http.Request) 
 		writeJSON(w, http.StatusOK, map[string]any{"name": src.Name, "kind": src.Kind, "driver": src.Driver, "tools": tools})
 		return
 	}
+	if src.Kind != sqlKind && connector.TakesGrants(src) {
+		// A source with neither tools nor tables: what it says of itself, and what the caller's
+		// grants admit on it.
+		about := connector.AboutSource(src)
+		scope, _ := connector.ScopeFor(connector.WhoOf(principal(r), groups), src.Grants)
+		writeJSON(w, http.StatusOK, map[string]any{"name": src.Name, "kind": src.Kind, "driver": src.Driver, "baseUrl": about.Address, "note": about.Note, "docs": about.Docs, "scope": scope})
+		return
+	}
 	if src.Kind != sqlKind {
 		// Neither tools nor tables to describe.
 		noCatalog(w, r)
@@ -1039,10 +1096,29 @@ func (h *handlers) runMemberQuery(w http.ResponseWriter, r *http.Request) {
 		Params map[string]string `json:"params"`
 		Tool   string            `json:"tool"`
 		Args   json.RawMessage   `json:"args"`
+		// A call, for a source that is an API.
+		Method string          `json:"method"`
+		Path   string          `json:"path"`
+		Query  json.RawMessage `json:"query"`
+		Body   json.RawMessage `json:"body"`
+		Pick   string          `json:"pick"`
+		Fields []string        `json:"fields"`
 	}
 	dec := json.NewDecoder(io.LimitReader(r.Body, connector.MaxQueriesBytes))
 	dec.DisallowUnknownFields()
 	err := dec.Decode(&body)
+	if err == nil && !tried(src) && (body.Method != "" || body.Path != "" || len(body.Query) > 0 || len(body.Body) > 0 || body.Pick != "" || len(body.Fields) > 0) {
+		// A call's keys on a source that takes none: refused, not dropped.
+		what := "not an API"
+		switch {
+		case src.Kind == sqlKind:
+			what = "a database: give it sql and params"
+		case isMCP(src):
+			what = "an MCP server: give it a tool and its args"
+		}
+		WriteProblem(w, r, http.StatusBadRequest, "Invalid body", fmt.Sprintf("Source %s is %s. method, path, query, body, pick and fields are for an API.", src.Name, what))
+		return
+	}
 	if isMCP(src) {
 		if err != nil || strings.TrimSpace(body.Tool) == "" || body.SQL != "" {
 			WriteProblem(w, r, http.StatusBadRequest, "Invalid body", fmt.Sprintf(`Source %s is an MCP server. Expected {"tool": "name", "args": {...}}.`, src.Name))
@@ -1056,6 +1132,30 @@ func (h *handlers) runMemberQuery(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusOK)
 		_, _ = fmt.Fprintf(w, `{"result":%s,"fetchedAt":%q}`, out, h.Admin.Now().UTC().Format(time.RFC3339Nano))
+		return
+	}
+	if tried(src) {
+		call, why := callOf(body.Method, body.Path, body.Query, body.Body, body.Pick, body.Fields)
+		switch {
+		case err != nil || body.SQL != "" || body.Tool != "" || len(body.Args) > 0:
+			why = "only path is required, method is GET or POST, and a body goes with POST"
+		case why == "" && len(body.Params) > 0:
+			why = "a tried call has no parameters: its values are written out in path, query and body"
+		}
+		if why != "" {
+			WriteProblem(w, r, http.StatusBadRequest, "Invalid body",
+				fmt.Sprintf(`Source %s is an API. Expected {"path": "/...", "method": "GET", "query": {...}, "body": {...}, "pick": "a.b", "fields": ["..."]}: %s.`, src.Name, why))
+			return
+		}
+		a, err := h.Admin.RunAdHocCall(r.Context(), h.actorOf(r), principal(r), groups, src.Name, call, nil)
+		if err != nil {
+			h.runErr(w, r, src, err)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(a.Body[:len(a.Body)-1])
+		_, _ = fmt.Fprintf(w, `,"fetchedAt":%q}`, a.FetchedAt.UTC().Format(time.RFC3339Nano))
 		return
 	}
 	if src.Kind != sqlKind {
@@ -1077,6 +1177,98 @@ func (h *handlers) runMemberQuery(w http.ResponseWriter, r *http.Request) {
 	_, _ = fmt.Fprintf(w, `,"fetchedAt":%q}`, a.FetchedAt.UTC().Format(time.RFC3339Nano))
 }
 
+// callShown is a stored call as a row shows it: the request itself, and its query and its body
+// once more as indented JSON text. A browser reads a number wider than 2^53 as its nearest float,
+// so someone who reads a call to decide on it reads the text, where every number is as written.
+func callShown(raw json.RawMessage) json.RawMessage {
+	if len(raw) == 0 {
+		return nil
+	}
+	var parts map[string]json.RawMessage
+	if json.Unmarshal(raw, &parts) != nil {
+		return raw
+	}
+	for _, k := range []string{"query", "body"} {
+		part, ok := parts[k]
+		if !ok || string(bytes.TrimSpace(part)) == "null" {
+			continue
+		}
+		// Read with its numbers kept as written, and written back with nothing escaped that JSON
+		// does not require, so the text is what the author wrote.
+		var v any
+		dec := json.NewDecoder(bytes.NewReader(part))
+		dec.UseNumber()
+		if dec.Decode(&v) != nil {
+			continue
+		}
+		var b bytes.Buffer
+		enc := json.NewEncoder(&b)
+		enc.SetEscapeHTML(false)
+		enc.SetIndent("", "  ")
+		if enc.Encode(v) != nil {
+			continue
+		}
+		text, err := json.Marshal(strings.TrimSpace(b.String()))
+		if err != nil {
+			continue
+		}
+		parts[k+"Text"] = text
+	}
+	out, err := json.Marshal(parts)
+	if err != nil {
+		return raw
+	}
+	return out
+}
+
+// callOf reads a try's call out of a request body. why is empty for a call that can be checked, and
+// otherwise says what is wrong with it: no path, a method that is neither GET nor POST, a body with
+// a GET, or a query or a body that is not a mapping or is larger than a queries file lets one be.
+// Numbers stay as they were written, however wide, and no character is escaped that was not.
+func callOf(method, path string, query, body json.RawMessage, pick string, fields []string) (call connector.HTTPDef, why string) {
+	call = connector.HTTPDef{Method: method, Path: strings.TrimSpace(path), Pick: strings.TrimSpace(pick), Fields: fields}
+	if call.Method == "" {
+		call.Method = connector.MethodGet
+	}
+	switch {
+	case call.Path == "":
+		return call, "a call names a path"
+	case call.Method != connector.MethodGet && call.Method != connector.MethodPost:
+		return call, "method is GET or POST, not " + call.Method
+	}
+	mapping := func(what string, raw json.RawMessage) (json.RawMessage, string) {
+		if len(raw) == 0 || string(bytes.TrimSpace(raw)) == "null" {
+			return nil, ""
+		}
+		if len(raw) > connector.MaxArgsBytes {
+			return nil, fmt.Sprintf("%s is %d bytes as JSON, and may be at most 64 KiB", what, len(raw))
+		}
+		var m map[string]any
+		dec := json.NewDecoder(bytes.NewReader(raw))
+		dec.UseNumber()
+		if dec.Decode(&m) != nil || m == nil {
+			return nil, what + " is a mapping of names to values"
+		}
+		var canon bytes.Buffer
+		enc := json.NewEncoder(&canon)
+		enc.SetEscapeHTML(false)
+		if enc.Encode(m) != nil {
+			return nil, what + " is a mapping of names to values"
+		}
+		return bytes.TrimSpace(canon.Bytes()), ""
+	}
+	if call.Query, why = mapping("query", query); why != "" {
+		return call, why
+	}
+	if call.Body, why = mapping("body", body); why != "" {
+		return call, why
+	}
+	if call.Body != nil && call.Method != connector.MethodPost {
+		return call, "a body goes with POST, and this call is a GET"
+	}
+	return call, ""
+}
+
 // runErr answers a failed run_query. The caller may use the source, so the database's words are
 // theirs to read.
 func (h *handlers) runErr(w http.ResponseWriter, r *http.Request, src *store.ConnectorSource, err error) {
@@ -1084,13 +1276,38 @@ func (h *handlers) runErr(w http.ResponseWriter, r *http.Request, src *store.Con
 	var pe *connector.ParamError
 	var se *connector.SourceError
 	var limited *connector.RateLimitError
+	var ue *connector.UpstreamError
+	var ie *admin.InputError
+	var read *connector.ReadLimitError
 	switch {
+	case errors.As(err, &ue):
+		// The caller holds the grant and is trying a call: what the API said is theirs to read,
+		// with the credential already taken out of it.
+		status, code, title, detail, retry := ue.Told(src.Name)
+		if ue.Cause != "" {
+			// Why nothing answered, which someone who holds the grant may read and a page never does.
+			detail += " " + strings.ToUpper(ue.Cause[:1]) + ue.Cause[1:] + "."
+		}
+		if ue.Detail != "" {
+			detail += " It said: " + ue.Detail
+		}
+		if retry > 0 {
+			w.Header().Set("Retry-After", strconv.Itoa(int(math.Ceil(retry.Seconds()))))
+		}
+		problemCode(w, r, status, code, title, detail)
+	case errors.As(err, &ie):
+		WriteProblem(w, r, http.StatusBadRequest, "Query refused", ie.Msg)
 	case errors.As(err, &ce):
 		WriteProblem(w, r, http.StatusBadRequest, "Query refused", ce.Msg)
 	case errors.As(err, &pe):
 		WriteProblem(w, r, http.StatusBadRequest, "Bad parameter", pe.Error())
 	case errors.Is(err, connector.ErrTooManyRows):
 		WriteProblem(w, r, http.StatusUnprocessableEntity, "Too many rows", "run_query returns at most 100 rows; aggregate it or add a LIMIT.")
+	case errors.As(err, &read):
+		// The server stopped reading before pick and fields had anything to narrow.
+		WriteProblem(w, r, http.StatusUnprocessableEntity, "Answer too large", fmt.Sprintf("The API answered with more than the %d bytes this server reads of one answer, which is counted before pick and fields. Ask the API for less, with its own paging or filters in query.", read.Limit))
+	case errors.Is(err, connector.ErrTooLarge) && tried(src):
+		WriteProblem(w, r, http.StatusUnprocessableEntity, "Answer too large", fmt.Sprintf("The answer is larger than source %s allows. Ask the API for less, with its own paging or filters in query, then narrow what is kept with pick and fields.", src.Name))
 	case errors.Is(err, connector.ErrTooLarge):
 		WriteProblem(w, r, http.StatusUnprocessableEntity, "Answer too large", fmt.Sprintf("The answer is larger than %d bytes; aggregate it or add a LIMIT.", src.MaxBytes))
 	case errors.Is(err, connector.ErrTimeout):
@@ -1101,6 +1318,10 @@ func (h *handlers) runErr(w http.ResponseWriter, r *http.Request, src *store.Con
 	case errors.Is(err, connector.ErrBusy):
 		w.Header().Set("Retry-After", "1")
 		WriteProblem(w, r, http.StatusServiceUnavailable, "Source busy", "Try again shortly.")
+	case errors.As(err, &se) && tried(src):
+		// An API's own failures each have a code; this is the call's, a pick that finds nothing,
+		// and carries the code a page gets for it.
+		problemCode(w, r, http.StatusBadGateway, "source_failed", "Source failed", se.Msg)
 	case errors.As(err, &se):
 		WriteProblem(w, r, http.StatusBadGateway, "Source failed", se.Msg)
 	default:
@@ -1123,6 +1344,9 @@ type DropQueryRepr struct {
 	Tool string `json:"tool,omitempty"`
 	// Docs is what a query on the drop's own documents reads.
 	Docs json.RawMessage `json:"docs,omitempty"`
+	// Request is the request a query on a source that is an API sends: its method, path, query,
+	// body and what narrows the answer.
+	Request json.RawMessage `json:"request,omitempty"`
 	// Listing is set for a query the live version lists for members' agents.
 	Listing *ListingRepr `json:"listing,omitempty"`
 }
@@ -1197,6 +1421,7 @@ func (h *handlers) listDropQueries(w http.ResponseWriter, r *http.Request) {
 		}
 		names := map[string]string{}
 		grants := map[string][]store.SourceGrant{}
+		sources := map[string]*store.ConnectorSource{}
 		for _, q := range qs {
 			if _, ok := names[q.SourceID]; !ok {
 				src, err := h.Store.Connectors().GetSource(r.Context(), q.SourceID)
@@ -1204,12 +1429,18 @@ func (h *handlers) listDropQueries(w http.ResponseWriter, r *http.Request) {
 					writeErr(w, r, err)
 					return
 				}
-				names[q.SourceID], grants[q.SourceID] = src.Name, src.Grants
+				names[q.SourceID], grants[q.SourceID], sources[q.SourceID] = src.Name, src.Grants, src
 			}
 			row, known := rows[q.SourceID+"|"+q.SQLHash]
 			state := store.QueryPending
 			if known {
 				state = row.State
+			}
+			// A query its grant no longer admits is served to nobody from the moment the grant
+			// changes, whether or not a re-check has written it, and the list says so too. This is
+			// the one serve-time rule the list repeats: the others wait for the re-check.
+			if state != store.QueryDenied && !connector.StillCovers(&q, sources[q.SourceID]) {
+				state = store.QueryBlocked
 			}
 			var cols []connector.Column
 			_ = json.Unmarshal(q.Columns, &cols)
@@ -1221,7 +1452,7 @@ func (h *handlers) listDropQueries(w http.ResponseWriter, r *http.Request) {
 				cache = shortDuration(*q.Cache)
 			}
 			item := DropQueryRepr{Name: q.Name, Source: names[q.SourceID], State: state, Reason: row.Reason, Columns: cols,
-				ViewerParams: q.ViewerParams, Cache: cache, BoundTo: freshRefs(q.BoundTo, grants[q.SourceID]), Runs7d: queryStatsRepr(row.Stats7d), Tool: q.Tool, Docs: docsShown(q.Docs)}
+				ViewerParams: q.ViewerParams, Cache: cache, BoundTo: freshRefs(q.BoundTo, grants[q.SourceID]), Runs7d: queryStatsRepr(row.Stats7d), Tool: q.Tool, Docs: docsShown(q.Docs), Request: callShown(q.Request)}
 			if live && q.Listed {
 				reason, denied := denials[q.Name]
 				item.Listing = &ListingRepr{Name: q.Name, Description: q.Description, Note: q.Note, Denied: denied, DeniedReason: reason}
@@ -1250,7 +1481,9 @@ func noCatalog(w http.ResponseWriter, r *http.Request) {
 // connectionsOf is how many members are connected to a source that signs each of them in, and nil
 // for a database and for a source of a kind this server does not have.
 func (h *handlers) connectionsOf(r *http.Request, src *store.ConnectorSource) (*int, error) {
-	if _, err := connector.KindOf(src); err != nil || src.Kind == sqlKind {
+	// Only a source that signs members in has connections to count; the built-in source answers
+	// as it always has.
+	if !isMCP(src) && !connector.BuiltIn(src) {
 		return nil, nil
 	}
 	n, err := h.Store.Connectors().CountConnections(r.Context(), src.ID)

@@ -356,7 +356,8 @@ A refused `run` throws an error with a `status` and a `code`:
 | 422 | `too_large` | Too many rows or too large an answer. Aggregate, or add a `LIMIT`. |
 | 429 | `rate_limited` | Too many queries this minute. Retry after `Retry-After`. |
 | 502 | `source_failed`, `tool_error` | The source or the tool failed. |
-| 503 | `busy` | The source is busy. Retry after `Retry-After`. |
+| 502 | `credential_refused`, `upstream_refused`, `upstream_failed`, `upstream_redirect`, `not_json`, `address_refused` | An API refused its credential, refused the call, failed, redirected, answered something that is not JSON, or sits at an address the server may not call. |
+| 503 | `busy`, `upstream_busy` | The source is busy, or an API said it is. Retry after `Retry-After`. |
 | 504 | `timeout` | The query ran too long. |
 
 ### A source that is an MCP server
@@ -400,6 +401,55 @@ const res = await dropshelf.connect('tickets').run('open_tickets', { team: 'sale
   `viewer`. Publishing needs no connection.
 - A visitor connects with `dropshelf connections connect <source>`, or on **Connections** in the
   dashboard's account menu. **Data** in the dashboard's toolbar lists the servers a drop calls.
+
+### A source that is an API
+
+A source can be a JSON API an admin has added (`kind: http` in `list_sources`, "HTTP API" in
+`dropshelf sources`). Its queries send a request in place of running SQL, each with the source's
+own credential, under a grant that names methods and paths.
+
+```yaml
+queries:
+  open_issues:
+    source: tracker                   # an API source: dropshelf sources show tracker, or describe_source over MCP, lists its paths
+    path: /projects/{{project}}/issues   # added to the source's base address; a grant of yours must cover it
+    query:                            # optional: the query string, as names and values; a list repeats the name
+      state: open
+      label: "{{label}}"
+    pick: items                       # optional: keep one part of the answer, as a dotted path
+    fields: [id, title, web_url]      # optional: keep these keys of the answer, or of each item of a list
+    params:
+      project: { type: enum, values: ["42", "57"] }
+      label: { type: string, default: bug }
+```
+
+```js
+const res = await dropshelf.connect('tracker').run('open_issues', { project: '42' });
+// { result, fetchedAt, cachedUntil }
+```
+
+- Discover, try, declare. `dropshelf sources show <source>` (`describe_source` over MCP) gives the
+  base address, the admin's note, a link to the API's documentation and the methods and paths your
+  grants admit. `dropshelf sources run <source> --path /x` (`run_query` with `path`) sends one call
+  and prints the answer, and on a failure what the API said.
+- A grant's path is a pattern: `*` is one part of a path, `**` at the end is everything below and
+  the path before it. A grant for everything covers `GET` only. A `POST` needs a path that names
+  it, for an admin too.
+- `method` is `GET` (the default) or `POST`. A `POST` takes `body`, a JSON object of at most 64 KB.
+  There is no other method.
+- `{{name}}` in `path` is one whole part of the path and takes any type. A value that is empty, is
+  `.` or `..`, or holds a slash or a backslash is a 400. A `string` there lets a visitor read every
+  item the grant covers: use an `enum` to limit it. In `query` and `body`, `{{name}}` as a whole value takes
+  any type; inside longer text it takes `enum`, `int`, `number`, `bool`, `date` or `timestamp`,
+  never `string`. `{{viewer_id}}` and `{{viewer_email}}` are whole values only.
+- One query is one request: no redirect is followed and no further page is fetched. Ask for what
+  the page shows with the API's own page size parameter, and trim it with `pick` and `fields`.
+- `result` is the API's JSON answer after `pick` and `fields`. The answer has no `access`.
+- A call runs under the narrowest grant of the deployer's that covers its method and path, so
+  every visitor gets the same answer, cached as a statement's is. A call with viewer parameters is
+  answered and cached per visitor, and is a 400 for a visitor with no such value.
+- A page never receives what a failing API said, only the code and, when the API gave an error
+  status, the status. A try does.
 
 ### List a query for agents
 

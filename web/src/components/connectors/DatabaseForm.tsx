@@ -454,7 +454,7 @@ function DatabaseForm({ source, tab, onSaved, onDiscard, onDirty }: { source: Co
   )
 }
 
-function Field({ id, label, hint, error, optional, children }: { id: string; label: string; hint?: string; error?: string; optional?: boolean; children: ReactNode }) {
+export function Field({ id, label, hint, error, optional, children }: { id: string; label: string; hint?: string; error?: string; optional?: boolean; children: ReactNode }) {
   return (
     <div className="grid content-start gap-1.5">
       <label htmlFor={id} className="text-label font-medium">
@@ -467,7 +467,7 @@ function Field({ id, label, hint, error, optional, children }: { id: string; lab
   )
 }
 
-function NumberField({ id, label, hint, unit, value, onChange }: { id: string; label: string; hint: string; unit?: string; value: string; onChange: (v: string) => void }) {
+export function NumberField({ id, label, hint, unit, value, onChange }: { id: string; label: string; hint: string; unit?: string; value: string; onChange: (v: string) => void }) {
   return (
     <Field id={id} label={label} hint={hint}>
       <span className="flex items-center gap-2">
@@ -478,7 +478,7 @@ function NumberField({ id, label, hint, unit, value, onChange }: { id: string; l
   )
 }
 
-function DurationField({ id, label, hint, value, onChange }: { id: string; label: string; hint: string; value: { n: number; unit: Unit }; onChange: (v: { n: number; unit: Unit }) => void }) {
+export function DurationField({ id, label, hint, value, onChange }: { id: string; label: string; hint: string; value: { n: number; unit: Unit }; onChange: (v: { n: number; unit: Unit }) => void }) {
   return (
     <Field id={id} label={label} hint={hint}>
       <span className="flex items-center gap-2">
