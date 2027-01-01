@@ -1,0 +1,9 @@
+{
+  "version": "0.7.0",
+  "summary": "Drops read JSON APIs through calls an admin grants by method and path.",
+  "items": [
+    { "area": "connectors", "kind": "new", "title": "Read a JSON API from a drop", "body": "A drop declares its calls in `_dropshelf/queries.yaml`, and dropshelf sends each one with a credential it holds sealed. `pick` and `fields` narrow the answer before the page gets it.", "href": "/docs/use/http-data" },
+    { "area": "connectors", "kind": "new", "title": "Grants on an API name methods and paths", "body": "An admin adds an API as a source and grants a person, or everyone, the paths they may call. A publish refuses a call no grant covers, and narrowing a grant stops the calls it no longer covers.", "href": "/docs/self-host/configure/features" },
+    { "area": "connectors", "kind": "new", "title": "Try a call before publishing it", "body": "`dropshelf sources show` lists the paths you may call with an entry to start from, and `dropshelf sources run --path` sends one. An agent does the same with `describe_source` and `run_query`.", "href": "/docs/use/http-data" }
+  ]
+}
