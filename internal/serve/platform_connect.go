@@ -143,7 +143,12 @@ func (p *Platform) runFailure(w http.ResponseWriter, r *http.Request, manager, o
 	case f == connector.FailedSource:
 		detail := fmt.Sprintf("Source %s could not answer query %s.", src.Name, name)
 		if manager {
-			detail += " The database said: " + se.Msg
+			// Only a database is a database: every other kind's source is named as what it is.
+			said := " The source said: "
+			if src.Kind == "sql" {
+				said = " The database said: "
+			}
+			detail += said + se.Msg
 		}
 		WriteProblemCode(w, r, http.StatusBadGateway, "source_failed", "Source failed", detail)
 	case f == connector.FailedToolNotAllowed:

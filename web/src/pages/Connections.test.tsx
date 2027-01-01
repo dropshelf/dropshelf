@@ -259,3 +259,13 @@ test('the row opens a dialog, and its own button does not', async () => {
   await waitFor(() => expect(calls.some((c) => c.method === 'DELETE')).toBe(true))
   expect(screen.queryByRole('dialog')).toBeNull()
 })
+
+// A source of a kind this version does not know, which a newer server may list during an upgrade,
+// is not drawn as a database the member reads whole: it is left out, as the server leaves it out.
+test('a source of a kind this version does not know is left out', async () => {
+  others = [warehouse, { name: 'vault', kind: 'future' as MemberSource['kind'], driver: 'future' as MemberSource['driver'], scope: { all: false }, grants: [], ...limits }]
+  renderApp(<Connections />)
+  expect(await screen.findByText('warehouse')).toBeInTheDocument()
+  expect(screen.queryByText('vault')).not.toBeInTheDocument()
+  expect(screen.queryByText('As an admin')).not.toBeInTheDocument()
+})

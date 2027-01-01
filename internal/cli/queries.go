@@ -170,8 +170,10 @@ func listedKind(m client.ListedQuery) string {
 		return "database"
 	case "documents":
 		return "this drop's documents"
+	case kindMCP:
+		return "MCP server"
 	}
-	return "MCP server"
+	return m.Kind + " source"
 }
 
 // askNow is a query's availability in words.

@@ -245,7 +245,12 @@ func (a *app) matchConnectors(st *migrate.State) (notes []string) {
 	}
 	var sources []migrate.InstanceSource
 	for _, s := range list {
-		x := migrate.InstanceSource{Name: s.Name, SQL: s.Kind == "sql"}
+		if !knownKind(s.Kind) {
+			// A kind this CLI does not know has neither tools to match nor a database to name.
+			notes = append(notes, fmt.Sprintf("cannot use %s, a source of kind %s this version of the CLI does not know: %s, then scan again", s.Name, s.Kind, updateCLI))
+			continue
+		}
+		x := migrate.InstanceSource{Name: s.Name, SQL: s.Kind == kindSQL}
 		if x.SQL {
 			sources = append(sources, x)
 			continue
@@ -449,8 +454,11 @@ func (a *app) otherSources(st *migrate.State, id, answer string) ([]string, erro
 	var names []string
 	var sources []migrate.InstanceSource
 	for _, s := range list {
+		if !knownKind(s.Kind) {
+			continue
+		}
 		names = append(names, s.Name)
-		sources = append(sources, migrate.InstanceSource{Name: s.Name, SQL: s.Kind == "sql"})
+		sources = append(sources, migrate.InstanceSource{Name: s.Name, SQL: s.Kind == kindSQL})
 	}
 	st.List(sources)
 	return names, nil

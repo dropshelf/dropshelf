@@ -1,16 +1,16 @@
-import { ArrowLeft, Ban, RefreshCw, Trash2 } from 'lucide-react'
+import { ArrowLeft, Ban, Box, RefreshCw, Trash2 } from 'lucide-react'
 import { useQueryClient } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router'
 import { detailOf } from '../../api/client'
 import { connectorKeys, useDeleteSource, useQueryApprovals, useRecheck, useSources } from '../../api/connectors'
 import type { ConnectorSource } from '../../api/types'
-import { configOf, driverName, kindWord, listWords, mcpConfigOf, pointsTo, signInWord, sourcePath } from '../../lib/connectors'
+import { configOf, driverName, kindWord, listWords, mcpConfigOf, pointsTo, signInWord, sourceKind, sourcePath, type SourceKind } from '../../lib/connectors'
 import { Notice } from '../admin/bits'
 import Button from '../ui/Button'
 import Dialog from '../ui/Dialog'
 import * as Tabs from '../ui/Tabs'
-import { KindTile, LoadFailed, SkeletonRows, backLink } from './bits'
+import { EmptyState, KindTile, LoadFailed, SkeletonRows, backLink } from './bits'
 import DatabaseEditor from './DatabaseForm'
 import GrantsTab from './GrantsTab'
 import { impactSentence } from './impact'
@@ -22,8 +22,35 @@ const words: Record<string, string> = { grants: 'Grants', queries: 'Queries', co
 
 /** tabsOf is the tabs a source's kind has. A tab that does not apply is absent: no grants or limits on an MCP server, no members where nobody signs in. */
 function tabsOf(source: ConnectorSource): string[] {
-  if (source.kind !== 'mcp') return ['grants', 'queries', 'connection', 'limits']
-  return mcpConfigOf(source).auth === 'none' ? ['tools', 'queries', 'connection'] : ['tools', 'members', 'queries', 'connection']
+  const kind = sourceKind(source)
+  switch (kind) {
+    case 'sql':
+    case 'documents':
+      return ['grants', 'queries', 'connection', 'limits']
+    case 'mcp':
+      return mcpConfigOf(source).auth === 'none' ? ['tools', 'queries', 'connection'] : ['tools', 'members', 'queries', 'connection']
+    case 'other':
+      // A kind the app does not know has nothing here it could show or save.
+      return []
+    default:
+      // A kind added to SourceKind has to say here which tabs it has.
+      return kind satisfies never
+  }
+}
+
+/** editorOf is which editor a kind's source opens in: none for a kind the app does not know. */
+function editorOf(kind: SourceKind): 'database' | 'mcp' | 'none' {
+  switch (kind) {
+    case 'sql':
+    case 'documents':
+      return 'database'
+    case 'mcp':
+      return 'mcp'
+    case 'other':
+      return 'none'
+    default:
+      return kind satisfies never
+  }
 }
 
 /**
@@ -65,7 +92,9 @@ function Opened({ source, tab, all }: { source: ConnectorSource; tab?: string; a
   const [unsaved, setUnsaved] = useState<string[]>([])
   const [leaving, setLeaving] = useState(false)
   const [deleting, setDeleting] = useState(false)
-  const mcp = source.kind === 'mcp'
+  const mcp = sourceKind(source) === 'mcp'
+  const other = sourceKind(source) === 'other'
+  const editor = editorOf(sourceKind(source))
   const tabs = tabsOf(source)
   const current = tab && tabs.includes(tab) ? tab : tabs[0]
 
@@ -112,13 +141,16 @@ function Opened({ source, tab, all }: { source: ConnectorSource; tab?: string; a
         <div className="min-w-0 flex-1 basis-60">
           <p className="text-xs text-text-muted">{kindWord(source.kind)}</p>
           <h3 className="font-mono text-xl leading-7 font-semibold tracking-[-0.01em] break-all">{source.name}</h3>
-          <p className="text-label break-all text-text-muted">{`${mcp ? signInWord(mcpConfigOf(source).auth) : driverName(source.driver)} · ${pointsTo(source.driver, configOf(source))}`}</p>
+          {!other && <p className="text-label break-all text-text-muted">{`${mcp ? signInWord(mcpConfigOf(source).auth) : driverName(source.driver)} · ${pointsTo(source.driver, configOf(source))}`}</p>}
         </div>
         <div className="flex flex-wrap gap-2">
-          <Button variant="secondary" aria-label={`Check the queries on ${source.name} again`} loading={recheck.isPending} onClick={checkAgain}>
-            <RefreshCw aria-hidden="true" />
-            Check again
-          </Button>
+          {/* Nothing here can check the queries of a kind this version does not know. */}
+          {!other && (
+            <Button variant="secondary" aria-label={`Check the queries on ${source.name} again`} loading={recheck.isPending} onClick={checkAgain}>
+              <RefreshCw aria-hidden="true" />
+              Check again
+            </Button>
+          )}
           <Button variant="danger" onClick={() => setDeleting(true)}>
             <Trash2 aria-hidden="true" />
             Delete source…
@@ -126,35 +158,37 @@ function Opened({ source, tab, all }: { source: ConnectorSource; tab?: string; a
         </div>
       </div>
       <Notice key={said.n} text={said.text} alert={said.alert} />
-      <Tabs.Root value={current} onValueChange={(v) => navigate(sourcePath(source.name, v))}>
-        <Tabs.List aria-label={source.name}>
-          {tabs.map((t) => (
-            <Tabs.Trigger key={t} value={t} className="shrink-0">
-              {words[t]}
-            </Tabs.Trigger>
-          ))}
-        </Tabs.List>
-        <Tabs.Content value={current} className="pt-5 outline-none">
-          {current === 'grants' && <GrantsTab fixed={source.name} />}
-          {current === 'queries' && <QueriesTab fixed={source.name} />}
-          {current === 'members' && <MembersTab source={source} />}
-          {mcp ? (
-            <McpEditor key={base.round} source={base.source} tab={current} onSaved={saved} />
-          ) : (
-            <DatabaseEditor
-              key={base.round}
-              source={base.source}
-              tab={current}
-              onSaved={saved}
-              onDirty={setUnsaved}
-              onDiscard={() => {
-                setUnsaved([])
-                restart(source)
-              }}
-            />
-          )}
-        </Tabs.Content>
-      </Tabs.Root>
+      {other && <EmptyState icon={<Box aria-hidden="true" />} title="Nothing to set here" help="This version of dropshelf does not know this kind of source. Another version added it." />}
+      {!other && (
+        <Tabs.Root value={current} onValueChange={(v) => navigate(sourcePath(source.name, v))}>
+          <Tabs.List aria-label={source.name}>
+            {tabs.map((t) => (
+              <Tabs.Trigger key={t} value={t} className="shrink-0">
+                {words[t]}
+              </Tabs.Trigger>
+            ))}
+          </Tabs.List>
+          <Tabs.Content value={current} className="pt-5 outline-none">
+            {current === 'grants' && <GrantsTab fixed={source.name} />}
+            {current === 'queries' && <QueriesTab fixed={source.name} />}
+            {current === 'members' && <MembersTab source={source} />}
+            {editor === 'mcp' && <McpEditor key={base.round} source={base.source} tab={current} onSaved={saved} />}
+            {editor === 'database' && (
+              <DatabaseEditor
+                key={base.round}
+                source={base.source}
+                tab={current}
+                onSaved={saved}
+                onDirty={setUnsaved}
+                onDiscard={() => {
+                  setUnsaved([])
+                  restart(source)
+                }}
+              />
+            )}
+          </Tabs.Content>
+        </Tabs.Root>
+      )}
       {leaving && (
         <Dialog
           open
@@ -225,7 +259,7 @@ function DeleteSource({ source, all, onClose }: { source: ConnectorSource; all: 
       onOpenChange={(o) => !o && onClose()}
       icon={<Trash2 aria-hidden="true" />}
       title={`Delete ${source.name}?`}
-      description={source.kind === 'mcp' ? "Every member's connection to it goes too. This cannot be undone." : 'Its credential and grants go with it. This cannot be undone.'}
+      description={sourceKind(source) === 'mcp' ? "Every member's connection to it goes too. This cannot be undone." : sourceKind(source) === 'other' ? 'This cannot be undone.' : 'Its credential and grants go with it. This cannot be undone.'}
       footer={
         <>
           <Button variant="secondary" onClick={onClose}>

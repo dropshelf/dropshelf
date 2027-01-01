@@ -393,7 +393,7 @@ func (h *handlers) listedRepr(r *http.Request, m *store.ListedQuery, owners map[
 		out.Collection = def.Collection
 		return out, nil
 	}
-	out.Kind = "mcp"
+	out.Kind = src.Kind
 	ra, err := connector.ResolveAccess(r.Context(), h.Store, connector.Call{DropID: m.Drop.ID, Source: src, Query: q, VisitorID: principal(r).UserID})
 	if err != nil {
 		return out, err

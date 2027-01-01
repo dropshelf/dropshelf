@@ -310,3 +310,18 @@ test('no Ask your drop row when nothing is listed', async () => {
   await screen.findByRole('button', { name: /Connected sources/ })
   expect(screen.queryByText('Ask your drop')).not.toBeInTheDocument()
 })
+
+// A source of a kind this version does not know is named by its kind, never drawn as a database.
+test('a source of a kind this version does not know is not called a database', async () => {
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+    const url = String(input).replace(/^https?:\/\/[^/]+/, '')
+    if (url === '/api/v1/drops/sales-dashboard/queries') return new Response(JSON.stringify({ queries: [q({ name: 'later', source: 'vault', boundTo: [] })] }))
+    if (url === '/api/v1/connectors') return new Response(JSON.stringify({ sources: [{ name: 'vault', kind: 'future', driver: 'future', scope: {}, grants: [] }] }))
+    return new Response('{}', { status: 404 })
+  }))
+  renderApp(<DataSection drop={drop('sales-dashboard')} instance={on} />)
+  await userEvent.click(await screen.findByRole('button', { name: /Connected sources/ }))
+  const vault = await screen.findByRole('region', { name: 'vault' })
+  await vi.waitFor(() => expect(vault).toHaveTextContent('vaultfuture'))
+  expect(vault).not.toHaveTextContent('Database')
+})

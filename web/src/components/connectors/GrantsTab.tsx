@@ -7,7 +7,7 @@ import { grantKindUI, policyUI } from '../../lib/extend'
 import { Slot } from '../Slot'
 import { useAdminUsers } from '../../api/queries'
 import type { GrantRef, SourceGrant } from '../../api/types'
-import { grantName, parseRef, plural, refKey, rowKeys, sameRef, scopeWords, sortGrants, sourcePath } from '../../lib/connectors'
+import { grantName, parseRef, plural, refKey, rowKeys, sameRef, scopeWords, sortGrants, sourcePath, takesGrants } from '../../lib/connectors'
 import Button from '../ui/Button'
 import { Select } from '../ui/Input'
 import Overlay from '../ui/Overlay'
@@ -33,9 +33,9 @@ type Row = { source: string; grant: SourceGrant; queries: number }
  */
 export default function GrantsTab({ fixed }: { fixed?: string }) {
   const every = useSources()
-  // Grants are for databases. An MCP server signs each member in and decides what they see itself,
-  // so it takes none and is not offered here.
-  const sources = { ...every, data: every.data?.filter((x) => x.kind !== 'mcp') }
+  // Grants are for the kinds that take them. An MCP server signs each member in and decides what they
+  // see itself, so it takes none and is not offered here; nor is a kind the app does not know.
+  const sources = { ...every, data: every.data?.filter((x) => takesGrants(x)) }
   const users = useAdminUsers()
   const [params, setParams] = useSearchParams()
   const navigate = useNavigate()

@@ -1,6 +1,6 @@
 import '../test/extend'
 import { expect, test } from 'vitest'
-import { bindingCell, bindingSentence, listWords, parseRef, pointsTo, refKey, scopeWords, seconds, shortMs, sortGrants, splitDuration } from './connectors'
+import { bindingCell, bindingSentence, kindWord, listWords, parseRef, pointsTo, refKey, scopeWords, seconds, shortMs, sortGrants, sourceKind, splitDuration, takesGrants } from './connectors'
 
 test('a binding reads as the server writes it, and back', () => {
   expect(refKey({ kind: 'crew', value: 'sales' })).toBe('crew:sales')
@@ -31,4 +31,25 @@ test('durations, places and run times', () => {
   expect(pointsTo('snowflake', { account: 'org-acct' })).toBe('org-acct')
   expect(shortMs(180)).toBe('180 ms')
   expect(shortMs(2400)).toBe('2.4 s')
+})
+
+test('a source is named by the kind the server gives it', () => {
+  expect(sourceKind({ kind: 'sql' })).toBe('sql')
+  expect(sourceKind({ kind: 'mcp' })).toBe('mcp')
+  expect(sourceKind({ kind: 'documents' })).toBe('documents')
+  expect(sourceKind({ kind: 'future' })).toBe('other')
+  expect(sourceKind({})).toBe('other')
+  expect(takesGrants({ kind: 'sql' })).toBe(true)
+  expect(takesGrants({ kind: 'mcp' })).toBe(false)
+  expect(takesGrants({ kind: 'documents' })).toBe(false)
+  expect(takesGrants({ kind: 'future' })).toBe(false)
+})
+
+test('a kind this app does not know is named by its own name, and points nowhere', () => {
+  expect(kindWord('sql')).toBe('Database')
+  expect(kindWord('mcp')).toBe('MCP server')
+  expect(kindWord('documents')).toBe('Documents')
+  expect(kindWord('future')).toBe('future')
+  expect(pointsTo('future', { host: 'x', database: 'y' })).toBe('')
+  expect(pointsTo('postgres', { host: 'db.internal', port: 5432, database: 'sales' })).toBe('db.internal:5432/sales')
 })

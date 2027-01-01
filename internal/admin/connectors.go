@@ -218,7 +218,7 @@ func (s *Service) apply(src *store.ConnectorSource, in SourceInput, create bool)
 		if !create {
 			stored = src.Grants
 		}
-		g, err := validGrants(in.Grants, stored)
+		g, err := validGrants(kind, in.Grants, stored)
 		if err != nil {
 			return err
 		}
@@ -289,7 +289,17 @@ const maxNote = 500
 // blocking its queries, as the only way to save anything else. Only its note may change, since a
 // wider scope would unblock its queries, which is new use. A new or changed grant must use what this
 // server uses.
-func validGrants(in, stored []store.SourceGrant) ([]store.SourceGrant, error) {
+//
+// Who a grant is for, its policy, its visibility and its note are checked here for every kind; what
+// it admits is for the kind to say, and a kind that takes no grants is sent none.
+func validGrants(kind connector.Kind, in, stored []store.SourceGrant) ([]store.SourceGrant, error) {
+	granted, takes := kind.(connector.Granted)
+	if !takes && len(in) > 0 {
+		if kind.Name() == kindMCP {
+			return nil, inputErr("An MCP source takes no grants: the server decides what each member may see.")
+		}
+		return nil, inputErr("A source of this kind takes no grants.")
+	}
 	same := func(g store.SourceGrant, keep func(old store.SourceGrant) bool) bool {
 		for _, old := range stored {
 			if g.ID != "" && old.ID == g.ID && old.Kind == g.Kind && old.Value == g.Value {
@@ -318,16 +328,8 @@ func validGrants(in, stored []store.SourceGrant) ([]store.SourceGrant, error) {
 			return nil, inputErr("%s has two grants; give each grantee one.", key)
 		}
 		seen[key] = true
-		switch {
-		case g.All && len(g.Scope) > 0:
-			return nil, inputErr("%s may read everything or a list of tables, not both.", key)
-		case !g.All && len(g.Scope) == 0:
-			return nil, inputErr("Choose what %s may read: everything, or schemas and tables.", key)
-		}
-		for _, e := range g.Scope {
-			if e.Schema == "" {
-				return nil, inputErr("Every scope entry names a schema.")
-			}
+		if err := granted.ValidateScope(g); err != nil {
+			return nil, inputErr("%s", err.Error())
 		}
 		if g.All {
 			g.Scope = nil
@@ -409,7 +411,7 @@ func sameGrants(a, b []store.SourceGrant) bool {
 		for i, g := range gs {
 			entries := make([]string, len(g.Scope))
 			for j, e := range g.Scope {
-				entries[j] = e.Database + "\x00" + e.Schema + "\x00" + e.Table
+				entries[j] = fmt.Sprintf("%#v", e)
 			}
 			sort.Strings(entries)
 			out[i] = fmt.Sprintf("%s\x02%s\x02%s\x02%v\x02%s\x02%s\x02%s\x02%s", g.ID, g.Kind, g.Value, g.All, strings.Join(entries, "\x01"), g.Policy, g.Visibility, g.Note)
@@ -555,9 +557,9 @@ func (s *Service) UpdateSource(ctx context.Context, a Actor, id string, in Sourc
 	if connChanged {
 		s.invalidate(ctx, connector.Invalidation{SourceID: src.ID})
 	}
-	if src.Kind != kindSQL {
+	if !connector.TakesGrants(src) {
 		// The tools it allows may have changed, and with them what its calls may do.
-		if connChanged {
+		if connChanged && isMCP(src) {
 			s.recheckNow(ctx, a, src.ID)
 		}
 		return src, nil, nil
@@ -683,10 +685,14 @@ func (s *Service) GrantsImpact(ctx context.Context, id string, grants []store.So
 	if err != nil {
 		return Impact{}, err
 	}
-	if cur.Kind != kindSQL {
+	kind, err := connector.KindOf(cur)
+	if err != nil {
+		return Impact{}, inputErr("A source of this kind takes no grants.")
+	}
+	if isMCP(cur) {
 		return Impact{}, inputErr("An MCP source takes no grants: the server decides what each member may see.")
 	}
-	g, err := validGrants(grants, cur.Grants)
+	g, err := validGrants(kind, grants, cur.Grants)
 	if err != nil {
 		return Impact{}, err
 	}
@@ -807,15 +813,6 @@ func (s *Service) recheckDrop(ctx context.Context, dropID string) {
 	}
 }
 
-type verdict struct {
-	q         store.ServedQuery
-	ok        bool
-	unchecked bool
-	// outside and through are what the binding no longer covers; gone is a grant of it removed.
-	outside, through connector.Relations
-	gone             bool
-}
-
 // recheck decides every query the source serves (one drop's, when dropID is set) from what it was
 // bound to, what it reads and names, and the grants now, or proposed in a dry run (grants addendum
 // 5). It reads the queries' states inside the source's lock, so two re-checks never decide from one
@@ -850,47 +847,24 @@ func (s *Service) recheck(ctx context.Context, a Actor, sourceID, dropID string,
 		// Nothing decides a read of the drop's own documents but who may open the drop.
 		return impact, nil
 	}
-	if src.Kind != kindSQL {
-		// A source whose members each sign in is decided from their connections, not from grants.
-		return s.recheckMembers(ctx, a, src, qs)
+	granted, takes := connector.GrantedOf(src)
+	if !takes {
+		if isMCP(src) {
+			// A source whose members each sign in is decided from their connections, not from grants.
+			return s.recheckMembers(ctx, a, src, qs)
+		}
+		// A kind this build does not have, or one with nothing to decide: its queries are left as
+		// they are.
+		return impact, nil
 	}
 	grants := src.Grants
 	dry := proposed != nil
 	if dry {
 		grants = proposed
 	}
-	cat, err := s.Connectors.Catalog(ctx, src)
-	haveCat := err == nil
-	if !haveCat {
-		if old, at, ok := s.Connectors.LastCatalog(src.ID); ok {
-			cat, haveCat = old, true
-			impact.Stale = &at
-		}
-	}
-	verdicts := make([]verdict, 0, len(qs))
-	for _, q := range qs {
-		if len(q.BoundTo) == 0 {
-			continue // recorded before bindings were
-		}
-		var rels, named connector.Relations
-		if json.Unmarshal(q.Relations, &rels) != nil || json.Unmarshal(q.Named, &named) != nil {
-			continue
-		}
-		v := verdict{q: q}
-		switch {
-		case haveCat:
-			v.outside, v.through, v.gone = connector.Uncovered(q.BoundTo, grants, cat, rels, named)
-			v.ok = !v.gone && len(v.outside) == 0 && len(v.through) == 0
-		case !connector.BoundGrantsExist(q.BoundTo, grants):
-			// A grant that is gone decides without a catalog.
-			v.gone = true
-		default:
-			if v.ok = connector.Covers(q.BoundTo, grants, connector.Catalog{}, rels, named); !v.ok {
-				v.unchecked = true
-			}
-		}
-		verdicts = append(verdicts, v)
-	}
+	checked := granted.Recheck(ctx, s.Connectors, src, grants, qs)
+	impact.Stale = checked.Stale
+	verdicts := checked.Verdicts
 	if s.testBeforeWrite != nil && !dry {
 		s.testBeforeWrite()
 	}
@@ -899,11 +873,11 @@ func (s *Service) recheck(ctx context.Context, a Actor, sourceID, dropID string,
 	now := s.Now()
 	failed, doubt := 0, false
 	for _, v := range verdicts {
-		doubt = doubt || v.unchecked
+		doubt = doubt || v.Unchecked
 		switch {
-		case !v.ok && v.q.State != store.QueryBlocked:
+		case !v.OK && v.Query.State != store.QueryBlocked:
 			if !dry {
-				wrote, err := s.block(ctx, a, src, v.q, blockReason(v), now)
+				wrote, err := s.block(ctx, a, src, v.Query, v.Reason, now)
 				if err != nil {
 					failed++
 				}
@@ -911,28 +885,28 @@ func (s *Service) recheck(ctx context.Context, a Actor, sourceID, dropID string,
 					continue
 				}
 			}
-			if v.unchecked {
+			if v.Unchecked {
 				impact.Unchecked++
 			} else {
 				impact.Blocked++
 			}
-			drops[v.q.DropID] = true
-			if _, ok := blockedIn[v.q.DropID]; !ok {
-				blockedIn[v.q.DropID] = v.q
+			drops[v.Query.DropID] = true
+			if _, ok := blockedIn[v.Query.DropID]; !ok {
+				blockedIn[v.Query.DropID] = v.Query
 			}
-		case !v.ok && !v.unchecked && strings.HasPrefix(v.q.Reason, uncheckedPrefix):
+		case !v.OK && !v.Unchecked && strings.HasPrefix(v.Query.Reason, connector.UncheckedPrefix):
 			// Blocked before as not checked, decided now: it stays blocked, for its real reason.
 			if !dry {
-				if err := s.reblock(ctx, src, v.q, blockReason(v), now); err != nil {
+				if err := s.reblock(ctx, src, v.Query, v.Reason, now); err != nil {
 					failed++
 					continue
 				}
 			}
 			impact.Blocked++
-			drops[v.q.DropID] = true
-		case v.ok && v.q.State == store.QueryBlocked:
+			drops[v.Query.DropID] = true
+		case v.OK && v.Query.State == store.QueryBlocked:
 			if !dry {
-				wrote, err := s.restore(ctx, a, src, v.q, now)
+				wrote, err := s.restore(ctx, a, src, v.Query, now)
 				if err != nil {
 					failed++
 				}
@@ -941,7 +915,7 @@ func (s *Service) recheck(ctx context.Context, a Actor, sourceID, dropID string,
 				}
 			}
 			impact.Restored++
-			drops[v.q.DropID] = true
+			drops[v.Query.DropID] = true
 		}
 	}
 	impact.Drops = len(drops)
@@ -960,43 +934,6 @@ func (s *Service) recheck(ctx context.Context, a Actor, sourceID, dropID string,
 		s.settled(sourceID)
 	}
 	return impact, nil
-}
-
-func refsWords(refs []store.GrantRef) string {
-	out := make([]string, len(refs))
-	for i, r := range refs {
-		out[i] = r.Kind
-		if r.Value != "" {
-			out[i] += ":" + r.Value
-		}
-	}
-	return strings.Join(out, " + ")
-}
-
-// uncheckedPrefix begins the reason of a query blocked because it could not be checked.
-const uncheckedPrefix = "could not be checked"
-
-// blockReason says why, for the drop's managers and admins only (viewers get a generic line).
-func blockReason(v verdict) string {
-	if v.unchecked {
-		return uncheckedPrefix + ": the source did not list its tables; it is checked again in the background"
-	}
-	words := "runs under " + refsWords(v.q.BoundTo)
-	switch {
-	case v.gone:
-		return words + ", which was removed"
-	case len(v.outside) > 0:
-		return words + ", which no longer covers " + relsWords(v.outside)
-	}
-	return words + ", which admits " + relsWords(v.through) + " only through a view; read it through the view"
-}
-
-func relsWords(rs connector.Relations) string {
-	out := make([]string, len(rs))
-	for i, r := range rs {
-		out[i] = r.String()
-	}
-	return strings.Join(out, ", ")
 }
 
 // block marks a query blocked, keeping its state to give back. The write is conditional on the state
@@ -1570,9 +1507,12 @@ func (s *Service) SourcesFor(ctx context.Context, p auth.Principal, groups []str
 			// Not a source to write a statement or a call for: a drop reads its own documents.
 			continue
 		}
-		if src.Kind != kindSQL {
+		if !connector.TakesGrants(&src) {
 			// Every member may use a source that signs each of them in: it decides what they see.
-			out = append(out, MemberSource{Source: src})
+			// A source of a kind this build does not have is nobody's to use from here.
+			if isMCP(&src) {
+				out = append(out, MemberSource{Source: src})
+			}
 			continue
 		}
 		who := connector.WhoOf(p, groups)

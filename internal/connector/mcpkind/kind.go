@@ -43,7 +43,7 @@ type kind struct{}
 
 func init() { connector.RegisterKind(kind{}) }
 
-func (kind) Name() string { return "mcp" }
+func (kind) Name() string { return Kind }
 
 func (kind) Owns(driver string) bool { return driver == Driver }
 

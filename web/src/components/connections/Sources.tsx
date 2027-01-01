@@ -4,7 +4,7 @@ import { useSearchParams } from 'react-router'
 import { detailOf } from '../../api/client'
 import { useConnect, useConnections, useDisconnect, useMemberSources, type MemberSource } from '../../api/connections'
 import type { Connection, SourceGrant } from '../../api/types'
-import { driverName, scopeWords, signInWord, whoName } from '../../lib/connectors'
+import { driverName, scopeWords, signInWord, sourceKind, whoName } from '../../lib/connectors'
 import { policyUI } from '../../lib/extend'
 import Button from '../ui/Button'
 import { cn } from '../ui/cn'
@@ -243,7 +243,11 @@ export default function Sources() {
   const came = params.get('error') ?? ''
   const connected = params.get('connected') ?? ''
 
-  const items = (sources.data ?? []).map((s) => itemOf(s, list.data)).sort((a, b) => Number(needsYou(b)) - Number(needsYou(a)) || a.name.localeCompare(b.name))
+  // A kind this version does not know is left out, as the server leaves out one it does not have:
+  // nothing here could say how a drop reads it.
+  const items = (sources.data ?? [])
+    .filter((s) => sourceKind(s) !== 'other')
+    .map((s) => itemOf(s, list.data)).sort((a, b) => Number(needsYou(b)) - Number(needsYou(a)) || a.name.localeCompare(b.name))
   const counts: Record<Filter, number> = {
     all: items.length,
     needs: items.filter(needsYou).length,

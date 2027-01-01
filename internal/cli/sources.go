@@ -82,7 +82,7 @@ func (a *app) sourcesList(args []string) error {
 	var connect []string
 	for _, s := range srcs {
 		rows = append(rows, []string{s.Name, sourceKind(s), sourceAccess(s), sourceReach(s)})
-		if s.Kind != "sql" && !client.Val(s.Connected) {
+		if s.Kind == kindMCP && !client.Val(s.Connected) {
 			connect = append(connect, s.Name)
 		}
 	}
@@ -100,16 +100,67 @@ func (a *app) sourcesList(args []string) error {
 	return a.out(out, b.String())
 }
 
+// The kinds of source this CLI knows. An instance may list another: a newer one than this CLI.
+const (
+	kindSQL = "sql"
+	kindMCP = "mcp"
+)
+
+// knownKind is whether this CLI knows what a source of the kind holds and how to run on it.
+func knownKind(kind string) bool { return kind == kindSQL || kind == kindMCP }
+
+// sourceKind is a source's kind in words: a kind this CLI does not know is named as the instance
+// names it.
 func sourceKind(s client.MemberSource) string {
-	if s.Kind == "sql" {
+	switch s.Kind {
+	case kindSQL:
 		return "database (" + s.Driver + ")"
+	case kindMCP:
+		return "MCP server"
 	}
-	return "MCP server"
+	return s.Kind
+}
+
+// updateCLI is what to do about a source of a kind this CLI does not know.
+const updateCLI = "run dropshelf upgrade"
+
+// unknownKindOf is the kind of the named source when it is one this CLI does not know, as the
+// instance lists it; ok is false for a kind it knows, a source not listed, and a list it cannot read.
+func (a *app) unknownKindOf(c *client.Client, name string) (kind string, ok bool) {
+	srcs, err := a.sourceList(c)
+	if err != nil {
+		return "", false
+	}
+	for _, s := range srcs {
+		if s.Name == name && !knownKind(s.Kind) {
+			return s.Kind, true
+		}
+	}
+	return "", false
+}
+
+// refusal is whether the instance answered as it answers for a source it cannot describe or run on
+// for this CLI: not there, nothing to describe or run, or a body it does not take. A refused
+// statement, a busy source and one that is down are none of these, and cost no second request.
+func refusal(err error) bool {
+	var p *client.Problem
+	if !errors.As(err, &p) {
+		return false
+	}
+	return p.Status == http.StatusNotFound || p.Status == http.StatusConflict || (p.Status == http.StatusBadRequest && p.Title == "Invalid body")
+}
+
+// unknownKindText says what a source of a kind this CLI does not know is, and what to do.
+func unknownKindText(name, kind string) string {
+	return fmt.Sprintf("%s is a source of kind %s, which this version of the CLI does not know: %s.", name, kind, updateCLI)
 }
 
 // sourceAccess is whether the caller can use the source now, in words.
 func sourceAccess(s client.MemberSource) string {
-	if s.Kind == "sql" {
+	if !knownKind(s.Kind) {
+		return "-"
+	}
+	if s.Kind == kindSQL {
 		if len(s.Grants) == 0 && !s.Scope.All && len(s.Scope.Scope) == 0 {
 			return "no grant names you"
 		}
@@ -157,7 +208,10 @@ func (a *app) sourceErrFor(c *client.Client, name string, err error) error {
 // sourceReach is what a drop's query may read on the source: the tools it may call, or the tables
 // the caller's scope admits.
 func sourceReach(s client.MemberSource) string {
-	if s.Kind == "sql" {
+	if !knownKind(s.Kind) {
+		return updateCLI + " to see"
+	}
+	if s.Kind == kindSQL {
 		if s.Scope.All {
 			return "everything the source's role reads"
 		}
@@ -219,7 +273,10 @@ func (d sourceDetail) limitsLine() string {
 	return s + "\n"
 }
 
-func (d sourceDetail) mcp() bool { return d.Kind != "" && d.Kind != "sql" }
+func (d sourceDetail) mcp() bool { return d.Kind == kindMCP }
+
+// other is a source of a kind this CLI does not know. A database's answer names no kind.
+func (d sourceDetail) other() bool { return d.Kind != "" && !knownKind(d.Kind) }
 
 func (d sourceDetail) blocked(tool string) bool { return slices.Contains(d.Blocked, tool) }
 
@@ -259,7 +316,17 @@ func (a *app) sourcesShow(args []string) error {
 	name := pos[0]
 	var d sourceDetail
 	if err := c.Do(a.ctx, "GET", "/api/v1/connectors/"+url.PathEscape(name), nil, "", &d); err != nil {
+		// An instance may refuse to describe such a source, having nothing to describe it with:
+		// what it is still stands. A source that is busy or down is said as it is.
+		if refusal(err) {
+			if kind, ok := a.unknownKindOf(c, name); ok {
+				return a.out(sourceDetail{Name: name, Kind: kind}, unknownKindText(name, kind))
+			}
+		}
 		return a.sourceErrFor(c, name, err)
+	}
+	if d.other() {
+		return a.out(d, unknownKindText(d.Name, d.Kind))
 	}
 	// The source's allow rule and limits are on the list, not on what it holds. Without the list every
 	// tool is taken as callable, which is what a member's answer holds anyway, and no limits are said.
@@ -577,6 +644,14 @@ func (a *app) sourcesRun(args []string) error {
 	}
 	var ans client.QueryAnswer
 	if err := c.JSON(a.ctx, "POST", "/api/v1/connectors/"+url.PathEscape(name)+"/run", body, &ans); err != nil {
+		// A source of a kind this CLI does not know takes neither a tool nor a statement as this
+		// CLI would send them: whatever the instance answered, the next step is a newer CLI.
+		// A refusal only: a source that is busy or down is said as it is.
+		if refusal(err) {
+			if kind, ok := a.unknownKindOf(c, name); ok {
+				return &exitError{code: ExitUsage, msg: fmt.Sprintf("%s is a source of kind %s, which this version of the CLI cannot run: %s", name, kind, updateCLI)}
+			}
+		}
 		return a.sourceErrFor(c, name, err)
 	}
 	if _, isTool := body["tool"]; isTool {
@@ -926,7 +1001,7 @@ func (a *app) sourcesHint(c *client.Client) (line string, v map[string]any, srcs
 	}
 	unconnected := []string{}
 	for _, s := range srcs {
-		if s.Kind != "sql" && !client.Val(s.Connected) {
+		if s.Kind == kindMCP && !client.Val(s.Connected) {
 			unconnected = append(unconnected, s.Name)
 		}
 	}
@@ -990,7 +1065,7 @@ func unconnectedCalls(dir string, srcs []client.MemberSource) []string {
 	}
 	var out []string
 	for _, name := range folderSources(dir) {
-		if s, ok := byName[name]; ok && s.Kind != "sql" && !client.Val(s.Connected) {
+		if s, ok := byName[name]; ok && s.Kind == kindMCP && !client.Val(s.Connected) {
 			out = append(out, name)
 		}
 	}

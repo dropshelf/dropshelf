@@ -20,6 +20,9 @@ import (
 // Driver is the driver name of every source of this kind.
 const Driver = "mcp"
 
+// Kind is the name of the kind MCP sources are of.
+const Kind = "mcp"
+
 // How members sign in to a source.
 const (
 	AuthOAuth = "oauth"

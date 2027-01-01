@@ -7,7 +7,7 @@ import { detailOf } from '../../api/client'
 import { RecheckStopped, useBulkConnectors, useSources, type Rechecked } from '../../api/connectors'
 import { BatchStopped } from '../../api/queries'
 import type { ConnectorSource, Impact } from '../../api/types'
-import { configOf, driverName, mcpConfigOf, plural, pointsTo, signInWord, sourcePath } from '../../lib/connectors'
+import { configOf, driverName, kindWord, mcpConfigOf, plural, pointsTo, signInWord, sourceKind, sourcePath } from '../../lib/connectors'
 import { Notice, SelectionBar } from '../admin/bits'
 import { fold } from '../admin/fold'
 import { useSelection, type Selection } from '../admin/useSelection'
@@ -47,13 +47,14 @@ function rechecks(rs: Rechecked[]): { impact: string; failed: string } {
 /**
  * SourcesTab is the landing: the sources grouped by kind, Databases then MCP servers, each group a
  * table with the columns its kind has. A database is described by its grants, an MCP server by how
- * members sign in and which tools drops may call. A group with no sources is not drawn. Every count
+ * members sign in and which tools drops may call. A source of a kind this version does not know
+ * comes last, under Other sources, by its kind's own name. A group with no sources is not drawn. Every count
  * is a link to where it is acted on, and a source's name opens its page.
  *
  * One Add source button, in the first group's header, asks the kind first. /admin/connectors/new and /new-mcp open that kind's
  * form over the list.
  *
- * Sources of both groups share one selection, for the two actions their routes allow one at a time
+ * Sources of every group share one selection, for the two actions their routes allow one at a time
  * and that are safe to repeat: Check again, and Delete…, which asks once and leaves out a source kept
  * versions still read. Under 720px of a table's width each row folds to two lines.
  */
@@ -71,9 +72,11 @@ export default function SourcesTab() {
   const notice = deleted ? `${deleted} was deleted.` : saved ? `${saved} was saved.${savedNote ? ` ${savedNote}` : ''}` : ''
 
   const byName = [...(list0.data ?? [])].sort((a, b) => a.name.localeCompare(b.name))
-  const databases = byName.filter((s) => s.kind !== 'mcp')
-  const servers = byName.filter((s) => s.kind === 'mcp')
-  const list = [...databases, ...servers]
+  const databases = byName.filter((s) => sourceKind(s) === 'sql' || sourceKind(s) === 'documents')
+  const servers = byName.filter((s) => sourceKind(s) === 'mcp')
+  // A kind this version does not know, added by another one: listed by its own name.
+  const others = byName.filter((s) => sourceKind(s) === 'other')
+  const list = [...databases, ...servers, ...others]
   const sel = useSelection(
     list.map((s) => s.id),
     'sources',
@@ -87,8 +90,12 @@ export default function SourcesTab() {
     if (next && loaded) document.querySelector<HTMLElement>(`a[href="${sourcePath(next)}"]`)?.focus()
   }, [next, loaded])
 
+  // Nothing here can check the queries of a kind this version does not know, so such a source is
+  // left out of the check and of what the check says it did.
+  const checkable = chosen.filter((s) => sourceKind(s) !== 'other')
+
   function checkAgain() {
-    const them = chosen
+    const them = checkable
     setSaid({})
     bulk.recheck.mutate(
       { sources: them },
@@ -242,8 +249,29 @@ export default function SourcesTab() {
           }}
         />
       )}
+      {others.length > 0 && (
+        <Group
+          title="Other sources"
+          list={others}
+          sel={sel}
+          aside={databases.length === 0 && servers.length === 0 ? add : undefined}
+          head={
+            <>
+              <th scope="col" className={th}>Kind</th>
+              <th scope="col" className={`${th} text-right`}>Drops</th>
+            </>
+          }
+          row={(s) => (
+            <>
+              <NameCell s={s} />
+              <td className={cn('px-3 py-1.5 text-label', fold.meta)}>{kindWord(s.kind)}</td>
+              <DropsCell s={s} />
+            </>
+          )}
+        />
+      )}
       <SelectionBar count={sel.count} noun="source" onClear={sel.clear}>
-        <button type="button" className={barAction} disabled={busy} onClick={checkAgain}>
+        <button type="button" className={barAction} disabled={busy || checkable.length === 0} onClick={checkAgain}>
           <RefreshCw aria-hidden="true" />
           Check again
         </button>

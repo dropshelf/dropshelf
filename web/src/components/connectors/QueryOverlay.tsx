@@ -472,7 +472,8 @@ export default function QueryOverlay({
             </p>
           </section>
         )}
-        <section className="space-y-2" hidden={!!q.tool || !!q.docs}>
+        {/* A statement only: a query with none to show, such as one of a kind this version does not know, shows no empty block. */}
+        <section className="space-y-2" hidden={!!q.tool || !!q.docs || !q.sql}>
           <div className="flex items-center justify-between">
             <h3 className="text-label font-semibold">SQL</h3>
             <CopyButton text={q.sql} label="Copy" />

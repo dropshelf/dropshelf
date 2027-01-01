@@ -72,8 +72,34 @@ export function sortGrants<T extends { kind: string; value?: string }>(gs: T[]):
 /** driverName is the driver as the page says it. */
 export const driverName = (d: string) => (d === 'snowflake' ? 'Snowflake' : d === 'postgres' ? 'Postgres' : d === 'mcp' ? 'MCP server' : d)
 
-/** kindWord is a source's kind in words, which every row, header and query shows beside its icon. */
-export const kindWord = (kind: string) => (kind === 'mcp' ? 'MCP server' : kind === 'documents' ? 'Documents' : 'Database')
+/** SourceKind is a source's kind as the app draws it: one it knows, or other for a kind this version does not know. */
+export type SourceKind = 'sql' | 'mcp' | 'documents' | 'other'
+
+/** sourceKind reads the kind the server gives a source. A name the app does not know is other, never a guess. */
+export function sourceKind(src: { kind?: string }): SourceKind {
+  return src.kind === 'sql' || src.kind === 'mcp' || src.kind === 'documents' ? src.kind : 'other'
+}
+
+/** takesGrants is whether a source's kind takes grants: who may use it, and what each may read. */
+export const takesGrants = (src: { kind?: string }) => sourceKind(src) === 'sql'
+
+/** kindWord is a source's kind in words, which every row, header and query shows beside its icon. A kind the app does not know is named as the server names it. */
+export function kindWord(kind: string): string {
+  const known = sourceKind({ kind })
+  switch (known) {
+    case 'sql':
+      return 'Database'
+    case 'mcp':
+      return 'MCP server'
+    case 'documents':
+      return 'Documents'
+    case 'other':
+      return kind || 'Source'
+    default:
+      // A kind added to SourceKind has to say here what it is called.
+      return known satisfies never
+  }
+}
 
 /** signInWord is how members sign in to an MCP server, as its row and header say it. */
 export const signInWord = (auth: string | number | undefined) => (auth === 'none' ? 'No sign-in' : auth === 'token' ? 'Token' : 'OAuth')
@@ -95,10 +121,11 @@ type Config = Record<string, string | number | undefined>
 /** configOf is a source's driver fields, which the generated type cannot describe. */
 export const configOf = (s: ConnectorSource) => s.config as unknown as Config
 
-/** pointsTo is where a source points: db.internal:5432/sales, or the Snowflake account. */
+/** pointsTo is where a source points: db.internal:5432/sales, the Snowflake account, or a server's address. A driver the app does not know points nowhere it can say. */
 export function pointsTo(driver: string, c: Config): string {
   if (driver === 'mcp') return String(c.url ?? '')
   if (driver === 'snowflake') return String(c.account ?? '')
+  if (driver !== 'postgres') return ''
   const port = c.port ? `:${c.port}` : ''
   return `${c.host ?? ''}${port}/${c.database ?? ''}`
 }

@@ -16,8 +16,14 @@ import (
 	"github.com/dropshelf/dropshelf/internal/store"
 )
 
-// kindSQL is the kind whose sources are databases; every other kind's sources sign each member in.
+// kindSQL is the kind whose sources are databases: the one with a catalog and a planner.
 const kindSQL = "sql"
+
+// kindMCP is the kind whose sources are MCP servers.
+const kindMCP = mcpkind.Kind
+
+// isMCP reports whether src is an MCP source: one whose members each sign in, and which lists tools.
+func isMCP(src *store.ConnectorSource) bool { return src.Kind == kindMCP }
 
 // toolsFor is how long the list of a server's tools, as one member sees it, is kept.
 const toolsFor = 10 * time.Minute
@@ -299,7 +305,7 @@ func (s *Service) checkMCPInput(ctx context.Context, a Actor, cur *store.Connect
 		return inputErr("An MCP source takes no grants: the server decides what each member may see.")
 	}
 	var stored json.RawMessage
-	if cur != nil && cur.Kind != kindSQL {
+	if cur != nil && isMCP(cur) {
 		stored = cur.Config
 	}
 	cfg, err := mcpkind.ParseConfigOver(in.Config, stored)
@@ -307,7 +313,9 @@ func (s *Service) checkMCPInput(ctx context.Context, a Actor, cur *store.Connect
 		return inputErr("%v", err)
 	}
 	had := map[string]bool{}
-	if cur != nil {
+	// Only what an MCP source allowed before was ever approved: a source of another kind that
+	// becomes one is a new MCP server, whatever its old configuration looks like.
+	if cur != nil && isMCP(cur) {
 		if old, err := mcpkind.StoredConfig(cur.Config); err == nil {
 			if !sameServer(old, cfg) {
 				// Another server: what was allowed on the old one says nothing about this one, and
@@ -504,8 +512,14 @@ func movedServer(before, after *store.ConnectorSource) bool {
 		// A database has no member's connection to lose.
 		return false
 	}
-	if after.Kind == kindSQL {
+	if before.Kind != after.Kind {
+		// Another kind is another server. Whatever connections the row holds, made here or by
+		// another release, do not follow it there, not even by way of a database in between.
 		return true
+	}
+	if !isMCP(before) {
+		// The same kind, and not one whose members connect here.
+		return false
 	}
 	old, err1 := mcpkind.StoredConfig(before.Config)
 	now, err2 := mcpkind.StoredConfig(after.Config)

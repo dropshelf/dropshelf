@@ -429,6 +429,10 @@ func (h *handlers) testConnectorSource(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if src.Kind != sqlKind {
+		if !isMCP(src) {
+			noCatalog(w, r)
+			return
+		}
 		// A source that signs each member in is tested by reading its tools as the admin asking.
 		tools, err := h.Admin.SourceTools(r.Context(), principal(r), src.Name)
 		if err != nil {
@@ -591,6 +595,10 @@ func (h *handlers) connectorSourceCatalog(w http.ResponseWriter, r *http.Request
 	}
 	cat, err := h.Admin.SourceCatalog(r.Context(), r.PathValue("id"), nil)
 	if errors.Is(err, admin.ErrNoCatalog) {
+		if src, serr := admin.ManagedSource(r.Context(), h.Store.Connectors(), r.PathValue("id")); serr == nil && !isMCP(src) {
+			noCatalog(w, r)
+			return
+		}
 		h.connectorErr(w, r, err)
 		return
 	}
@@ -920,15 +928,16 @@ func (h *handlers) listMemberSources(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, r, err)
 		return
 	}
-	out := make([]memberSourceRepr, len(srcs))
-	for i, s := range srcs {
-		out[i] = memberSourceRepr{Name: s.Source.Name, Kind: s.Source.Kind, Driver: s.Source.Driver, Scope: s.Scope, Grants: withoutNotes(s.Grants),
+	out := make([]memberSourceRepr, 0, len(srcs))
+	for _, s := range srcs {
+		item := memberSourceRepr{Name: s.Source.Name, Kind: s.Source.Kind, Driver: s.Source.Driver, Scope: s.Scope, Grants: withoutNotes(s.Grants),
 			CacheDefault: shortDuration(s.Source.CacheDefault), CacheMin: shortDuration(s.Source.CacheMin), MaxRows: s.Source.MaxRows}
-		if s.Source.Kind != sqlKind {
+		if isMCP(&s.Source) {
 			cfg, err := mcpkind.StoredConfig(s.Source.Config)
 			if err != nil {
-				writeErr(w, r, err)
-				return
+				// One source that cannot be read is left out; the rest of the listing still answers.
+				h.logger().Warn("a source's configuration cannot be read; it is left out of the listing", "source", s.Source.Name, "error", err)
+				continue
 			}
 			conn, err := h.Store.Connectors().GetConnection(r.Context(), s.Source.ID, principal(r).UserID)
 			if err != nil && !errors.Is(err, store.ErrNotFound) {
@@ -937,9 +946,10 @@ func (h *handlers) listMemberSources(w http.ResponseWriter, r *http.Request) {
 			}
 			// A server that asks nobody to sign in needs no connection.
 			connected := cfg.NoSignIn() || (err == nil && conn.State == store.ConnConnected)
-			out[i].Tools, out[i].Connected = cfg.Tools, &connected
-			out[i].Allow, out[i].Auth = cfg.Allow, cfg.Auth
+			item.Tools, item.Connected = cfg.Tools, &connected
+			item.Allow, item.Auth = cfg.Allow, cfg.Auth
 		}
+		out = append(out, item)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"sources": out})
 }
@@ -952,8 +962,14 @@ func (h *handlers) memberSource(w http.ResponseWriter, r *http.Request) (*store.
 		return nil, nil, false
 	}
 	src, err := h.Store.Connectors().GetSourceByName(r.Context(), r.PathValue("name"))
+	if err == nil {
+		if _, kerr := connector.KindOf(src); kerr != nil {
+			// A kind this server does not have: nothing here can describe it or run on it.
+			err = store.ErrNotFound
+		}
+	}
 	// A source that signs each member in is every member's to use: it decides what they see.
-	if err == nil && src.Kind == sqlKind && !connector.MayUse(connector.WhoOf(principal(r), groups), src) {
+	if err == nil && connector.TakesGrants(src) && !connector.MayUse(connector.WhoOf(principal(r), groups), src) {
 		err = store.ErrNotFound
 	}
 	if err == nil && connector.BuiltIn(src) {
@@ -975,13 +991,18 @@ func (h *handlers) describeMemberSource(w http.ResponseWriter, r *http.Request) 
 	if !ok {
 		return
 	}
-	if src.Kind != sqlKind {
+	if isMCP(src) {
 		tools, err := h.Admin.SourceTools(r.Context(), principal(r), src.Name)
 		if err != nil {
 			h.memberConnErr(w, r, src, err)
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"name": src.Name, "kind": src.Kind, "driver": src.Driver, "tools": tools})
+		return
+	}
+	if src.Kind != sqlKind {
+		// Neither tools nor tables to describe.
+		noCatalog(w, r)
 		return
 	}
 	scope, _ := connector.ScopeFor(connector.WhoOf(principal(r), groups), src.Grants)
@@ -1022,7 +1043,7 @@ func (h *handlers) runMemberQuery(w http.ResponseWriter, r *http.Request) {
 	dec := json.NewDecoder(io.LimitReader(r.Body, connector.MaxQueriesBytes))
 	dec.DisallowUnknownFields()
 	err := dec.Decode(&body)
-	if src.Kind != sqlKind {
+	if isMCP(src) {
 		if err != nil || strings.TrimSpace(body.Tool) == "" || body.SQL != "" {
 			WriteProblem(w, r, http.StatusBadRequest, "Invalid body", fmt.Sprintf(`Source %s is an MCP server. Expected {"tool": "name", "args": {...}}.`, src.Name))
 			return
@@ -1035,6 +1056,10 @@ func (h *handlers) runMemberQuery(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusOK)
 		_, _ = fmt.Fprintf(w, `{"result":%s,"fetchedAt":%q}`, out, h.Admin.Now().UTC().Format(time.RFC3339Nano))
+		return
+	}
+	if src.Kind != sqlKind {
+		WriteProblem(w, r, http.StatusConflict, "Nothing to run", fmt.Sprintf("Source %s takes neither a statement nor a tool call from here.", src.Name))
 		return
 	}
 	if err != nil || strings.TrimSpace(body.SQL) == "" || body.Tool != "" {
@@ -1211,13 +1236,21 @@ func (h *handlers) listDropQueries(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"queries": out})
 }
 
-// sqlKind is the kind whose sources are databases; a source of any other kind signs each member in.
+// sqlKind is the kind whose sources are databases: the one with a catalog and statements.
 const sqlKind = "sql"
 
+// isMCP reports whether src is an MCP source: one that lists tools and may sign each member in.
+func isMCP(src *store.ConnectorSource) bool { return src.Kind == mcpkind.Kind }
+
+// noCatalog answers a request for the tables or tools of a source that has neither.
+func noCatalog(w http.ResponseWriter, r *http.Request) {
+	WriteProblem(w, r, http.StatusConflict, "No catalog", "This source has no catalog.")
+}
+
 // connectionsOf is how many members are connected to a source that signs each of them in, and nil
-// for a database.
+// for a database and for a source of a kind this server does not have.
 func (h *handlers) connectionsOf(r *http.Request, src *store.ConnectorSource) (*int, error) {
-	if src.Kind == sqlKind {
+	if _, err := connector.KindOf(src); err != nil || src.Kind == sqlKind {
 		return nil, nil
 	}
 	n, err := h.Store.Connectors().CountConnections(r.Context(), src.ID)

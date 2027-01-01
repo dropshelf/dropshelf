@@ -107,7 +107,11 @@ export default function QueriesTab({ fixed }: { fixed?: string }) {
   }
   const kindOf = (q: QueryApproval) => (q.docs ? 'documents' : (sources.data?.find((s) => s.id === q.source.id)?.kind ?? (q.tool ? 'mcp' : 'sql')))
   // Grants are a database's: an MCP server's own page has nothing to run under.
-  const noGrants = !!fixed && source?.kind === 'mcp'
+  // Nor has a kind the app does not know: only a database takes grants (takesGrants in lib/connectors).
+  // The kind is compared here as a string, since a helper call on the source keeps the compiler
+  // from proving the memo below unchanged.
+  const fixedKind: string | undefined = source?.kind
+  const noGrants = !!fixed && !!fixedKind && fixedKind !== 'sql'
 
   const bindings = useMemo(() => {
     if (source) return [...sortGrants(source.grants).map((g) => ({ kind: g.kind, value: g.value }) as GrantRef), { kind: 'role' } as GrantRef]
